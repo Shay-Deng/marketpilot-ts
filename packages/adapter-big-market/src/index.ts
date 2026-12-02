@@ -1,2 +1,6 @@
-// M0 空壳：只导出包名，供冒烟测试确认包能被加载
-export const PACKAGE_NAME = "@marketpilot/adapter-big-market";
+// 真实底座（大营销）的端口实现：调用 Java agent-adapter（design.md §底座适配层）
+export { AgentAdapterClient, type AgentAdapterConfig } from "./client.js";
+export { type BigMarketCommandResult, BigMarketCommandPort } from "./command-port.js";
+export { type AdapterHealth, BigMarketOps, type InjectResult, type RaffleOrderPage } from "./ops.js";
+export { createBigMarketReadPort } from "./read-port.js";
+export { canonicalJson, issueTicket, payloadHash, signTicket, type TicketClaims } from "./ticket.js";

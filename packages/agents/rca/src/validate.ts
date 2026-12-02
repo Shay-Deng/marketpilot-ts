@@ -1,6 +1,6 @@
 import { type Evidence, type RcaAction, RcaReport, ReportEvidence } from "@marketpilot/contracts";
 import { validateCitations } from "@marketpilot/harness";
-import { type BreakResult, computeConfidence } from "@marketpilot/operators";
+import { type BreakResult, type ChainSnapshot, computeConfidence } from "@marketpilot/operators";
 import type { SubmitReportArgs } from "./schemas.js";
 import type { EvidenceKind } from "./state.js";
 
@@ -11,8 +11,8 @@ import type { EvidenceKind } from "./state.js";
 // 处置建议表：按故障码查，不让模型写。第 1 阶段只读，这些动作都只是建议
 const ACTIONS: Record<string, RcaAction[]> = {
   AWARD_TASK_STUCK: [
-    { type: "RESTORE_AWARD_CONSUMER", risk: "low", needsApproval: false, description: "确认发奖消费者恢复在线" },
-    { type: "REPLAY_STUCK_AWARD_TASKS", risk: "high", needsApproval: true, description: "重投卡在创建态的发奖任务（经命令网关，需审批）" },
+    { type: "RESTORE_AWARD_CONSUMER", risk: "low", needsApproval: false, description: "确认发奖消费者和发奖队列恢复正常" },
+    { type: "REISSUE_AWARD", risk: "high", needsApproval: true, description: "给投诉用户补发这笔奖品（经命令网关：审批票据 + 健康门禁 + 幂等）" },
   ],
   AWARD_TASK_MISSING: [{ type: "REPLAY_AWARD_TASK", risk: "high", needsApproval: true, description: "补建发奖任务（需审批）" }],
   LEDGER_MISSING: [{ type: "REPLAY_LEDGER", risk: "high", needsApproval: true, description: "补发积分入账（需审批）" }],
@@ -36,6 +36,20 @@ const NO_ISSUE_ACTIONS: RcaAction[] = [{ type: "REPLY_CUSTOMER", risk: "low", ne
 const INCONCLUSIVE_ACTIONS: RcaAction[] = [{ type: "ESCALATE_TO_ONCALL", risk: "low", needsApproval: false, description: "升级给值班同学，附上已收集的证据" }];
 
 const NO_BREAK_EXPLANATION = "已按抽奖链路逐段核对，扣次数、下单、规则判定、库存、中奖、发奖、入账都有对应记录，没有发现异常。";
+
+// 给可执行动作绑定业务参数（代码按断点和快照填写，模型不参与）。
+// 目前只有 REISSUE_AWARD：断点那笔订单 + 快照里对应的奖品。绑不上的动作保留为建议，不带参数，审批卡不出执行按钮
+export function bindActionTargets(report: RcaReport, br: BreakResult | null, snapshot: ChainSnapshot | null, scope: { userId: string; activityId: string } | null): RcaReport {
+  if (report.verdict !== "ROOT_CAUSE_FOUND" || br?.kind !== "FAULT" || !scope) return report;
+  const orderId = br.finding.orderId;
+  const task = orderId ? snapshot?.tasks?.find((t) => t.orderId === orderId) : undefined;
+  const awardId = task?.awardId ?? snapshot?.awardRecords?.find((r) => r.orderId === orderId)?.awardId;
+  const actions = report.actions.map((a) => {
+    if (a.type !== "REISSUE_AWARD" || !orderId || !awardId) return a;
+    return { ...a, payload: { userId: scope.userId, activityId: scope.activityId, orderId, awardId }, idempotencyKey: `reissue:${orderId}:${awardId}` };
+  });
+  return RcaReport.parse({ ...report, actions });
+}
 
 export interface ValidationOutcome {
   report: RcaReport;

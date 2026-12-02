@@ -26,7 +26,7 @@ import { buildTimeline, type ChainSnapshot, findFirstBreak, type Ontology } from
 import { breakEvidence, type DerivedEvidence, deriveFromCollected } from "./derive.js";
 import { DECIDE_FN, EXTRACT_FN, REPORT_FN, SubmitReportArgs } from "./schemas.js";
 import { type EvidenceRef, type Extracted, RcaState, type RcaStateT, type RcaUpdate, type StateMessage } from "./state.js";
-import { stoppedReport, validateDraft } from "./validate.js";
+import { bindActionTargets, stoppedReport, validateDraft } from "./validate.js";
 import type { DecideView, ExtractView, ReportView } from "./views.js";
 
 // RCA 图（design.md §排查循环；plan.md M5）
@@ -486,7 +486,7 @@ export function buildRcaGraph(deps: RcaDeps) {
       await emit({ runId: s.runId, type: "message.delta", payload: { text: `报告没有通过校验，要求重写：${outcome.retryableIssues.join("；")}\n` } });
       return { validationIssues: outcome.retryableIssues, draft: null, steps: 1 };
     }
-    return { finalReport: outcome.report, status: "DONE", steps: 1 };
+    return { finalReport: bindActionTargets(outcome.report, s.breakResult, s.snapshot, s.extracted), status: "DONE", steps: 1 };
   }
 
   return new StateGraph(RcaState)

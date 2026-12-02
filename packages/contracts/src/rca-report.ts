@@ -22,6 +22,10 @@ export const RcaAction = z.object({
   risk: z.enum(["low", "high"]),
   needsApproval: z.boolean(),
   description: z.string().optional(),
+  // 可执行动作的业务参数（由代码按断点填写，模型不参与）；审批卡把它原样交给命令网关，票据绑定它的哈希
+  payload: z.record(z.string(), z.string()).optional(),
+  // 幂等键用业务键（design.md §补偿动作：订单号 + 奖品号），两个 run 排查同一笔中奖也只补一次
+  idempotencyKey: z.string().min(1).optional(),
 });
 export type RcaAction = z.infer<typeof RcaAction>;
 

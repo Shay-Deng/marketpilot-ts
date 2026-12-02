@@ -61,7 +61,11 @@ describe("RCA 图 · Mock 模型", () => {
     expect(r.evidence.some((c) => c.summary.includes("op1"))).toBe(true);
     expect(r.evidence.some((c) => c.summary.includes("op2"))).toBe(false);
     // 处置动作来自代码规则表，高风险动作必须审批
-    expect(r.actions.find((a) => a.type === "REPLAY_STUCK_AWARD_TASKS")?.needsApproval).toBe(true);
+    // 补发动作由代码绑定断点那笔订单，幂等键用业务键（订单号 + 奖品号）
+    const reissue = r.actions.find((a) => a.type === "REISSUE_AWARD");
+    expect(reissue?.needsApproval).toBe(true);
+    expect(reissue?.payload?.["orderId"]).toBeTruthy();
+    expect(reissue?.idempotencyKey).toBe(`reissue:${reissue?.payload?.["orderId"]}:${reissue?.payload?.["awardId"]}`);
     expect(state.steps).toBeLessThanOrEqual(12);
     expect(events[0]?.type).toBe("step.started");
     expect(events.some((e) => e.type === "tool.result")).toBe(true);
