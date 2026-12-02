@@ -12,7 +12,9 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "sim": "tsx tools/simulator/src/cli.ts",
-    "test:takeover": "pnpm --filter @marketpilot/worker test:takeover"
+    "test:takeover": "pnpm --filter @marketpilot/worker test:takeover",
+    "eval:quick": "tsx packages/eval/src/cli.ts quick",
+    "eval:full": "tsx packages/eval/src/cli.ts full"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

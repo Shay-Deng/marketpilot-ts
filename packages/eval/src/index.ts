@@ -1,2 +1,6 @@
-// M0 空壳：只导出包名，供冒烟测试确认包能被加载
-export const PACKAGE_NAME = "@marketpilot/eval";
+// @marketpilot/eval：评测 runner、P0 规则、模型评委、回归门禁
+export * from "./rules.js";
+export * from "./judge.js";
+export * from "./runner.js";
+export * from "./metrics.js";
+export * from "./report.js";

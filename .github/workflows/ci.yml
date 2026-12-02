@@ -45,6 +45,10 @@ jobs:
       - name: Test
         run: pnpm -r test
 
+      # 评测门禁（plan.md M6）：Mock 模型跑 16 个用例，不达标退出码 1
+      - name: Eval gate
+        run: pnpm eval:quick
+
   # 接管集成测试（plan.md M5）：起一个 Postgres 16 + pgvector 服务
   integration:
     runs-on: ubuntu-latest

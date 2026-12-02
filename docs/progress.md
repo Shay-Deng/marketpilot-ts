@@ -222,3 +222,34 @@
 
 - 每轮模型调用都是"渲染好的分层上下文 + 强制调用一个函数"的单轮请求，不维护多轮对话历史：上下文由 State 重建，checkpoint 恢复后天然一致，也不依赖各家兼容接口对多轮 tool 消息的支持差异
 - RCA 单测不依赖 adapter-fake（边界规则禁止），用桩读端口；F1–F8 端到端放到 M6 的评测里跑
+
+---
+
+## M6 评测与门禁（2026-12-02，已完成）
+
+对应章节：§评测（RCA 故障注入集、指标口径与上线门禁、打分、回归门禁）、§轨迹数据治理（断言级幻觉率）；plan.md M6。
+
+### 已完成
+
+- `packages/eval`
+  - runner：F1–F8 × 普通版 / 干扰版 = 16 个用例，每个跑 N 次（第 i 次用 seed + i 生成数据集，目标用户和背景流量都会变），并发可调
+  - P0 规则（代码判）：编造或引用不存在的证据、证据等级被改、数字与证据不一致、ROOT_CAUSE_FOUND 没有 L3 证据、高风险动作没有要求审批
+  - 指标：根因准确率（verdict 对，且根因用例阶段也对）、误报率（应为 NO_ISSUE 判成 ROOT_CAUSE_FOUND）、证据覆盖率（报告引用的证据类型覆盖标准答案的关键证据类型）、断言级幻觉率（按模型原始报告草稿算，断言 = 每条引用 + 根因摘要）、步数 P95（图节点数）、耗时 P95
+  - 模型评委：`Judge` 接口，只给 P1/P2 语义打 1–5 分，作参考不进门禁；quick 用 `MockJudge`，full 用真实模型
+  - CLI：`pnpm eval:quick [--force-fail=F3]`、`pnpm eval:full [--n 5]`，公共参数 `--seed --users --concurrency --save-db`；full 写 `reports/eval-<时间>.{json,md}`；`--save-db` 写 `eval_report` 表给 `GET /eval/latest`
+- CI 的 check job 增加 `pnpm eval:quick` 门禁
+
+### 验收（Claude 自测结果）
+
+- `pnpm eval:quick` → 16/16 正确：准确率 100%、误报率 0%、证据覆盖率 100%、幻觉率 0%、步数 P95 = 10、P0 = 0，退出码 0
+- `pnpm eval:quick --force-fail=F3` → F3、F3-d 判成 INCONCLUSIVE，准确率 87.5% < 90%，退出码 1
+- `pnpm eval:full --n 5`：需要真实模型的 key，**还没跑**（见下方"需要你提供"）
+
+### 偏离设计（附原因）
+
+- **force-fail 的 F3 最后是 INCONCLUSIVE 而不是 ROOT_CAUSE_FOUND**：Mock 被设成把预期结果误判为故障，但输出校验（结论必须和断点算子一致）拦住了它，所以误报率仍是 0；门禁靠准确率跌破 90% 判失败。这正好演示了"两道防线"：校验器挡住误报，评测门禁发现退化
+- **评委分只作参考，不进门禁**：设计说评委要定期用人工标注校准，当前没有标注样本，先不让它决定能否发布
+
+### 需要你提供
+
+- 真实模型的 `MODEL_BASE_URL / MODEL_NAME / MODEL_API_KEY`（OpenAI 兼容，可选 `FALLBACK_` 一组），写进本机 `.env` 后跑 `pnpm eval:full --n 5`
