@@ -211,9 +211,9 @@ async function real() {
   console.log(`\n== 真实模型 + 真实底座：${N} 个排查并发 ==`);
   const status = await must("GET", "/base/status");
   if (!status.configured || !status.health?.injectEnabled) throw new Error("需要真实底座叠加层，且 agent-adapter 打开注入器");
-  // 只用 F1：它注入完就恢复，可以连着注入几个互不干扰。F2 / F4 的改动会一直保持到下一次注入，
-  // 和别的工单一起排查时，库存快照、规则树都是"现在"的状态，会把别的工单也带到它的断点上
-  const plan = ["F1", "F1", "F1"];
+  // F1 注入完就恢复，连着注入几个；最后注入 F2，它把 Redis 库存改成 0 并一直保持到下一次注入。
+  // 这样 F1 工单排查时还有一个全局的库存故障同时存在：它们必须仍然定位到自己的 S7，而不是被带到 S5
+  const plan = ["F1", "F1", "F1", "F2"];
   const tickets = [];
   for (const s of plan) {
     tickets.push(await must("POST", "/base/inject", { scenario: s }));

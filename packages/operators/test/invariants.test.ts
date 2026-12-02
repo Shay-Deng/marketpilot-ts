@@ -32,6 +32,39 @@ describe("不变量断点：F1–F8 标准场景", () => {
   });
 });
 
+describe("不变量断点：库存对账不平只算受影响用户的断点", () => {
+  // 奖品 102 的 Redis 被改成 0：减少量 100 ≠ 扣减流水 1（全局异常，发生在用户这次抽奖之后）
+  const mismatch = (s: ChainSnapshot) => {
+    s.stock![0] = { ...s.stock![0]!, redisRemaining: 0, lastDeductAt: AT("10:00:03") };
+    return s;
+  };
+
+  it("F1 + 全局库存不平：用户这次扣库存成功 → 断点仍是用户自己的 S7，库存不平放进 otherFindings 并注明无关", () => {
+    const r = findFirstBreak(mismatch(F1()), ontology);
+    if (r.kind !== "FAULT") throw new Error("应为故障断点");
+    expect(r.finding.stage).toBe("S7");
+    const other = r.otherFindings.find((f) => f.code === "STOCK_MISMATCH");
+    expect(other?.stage).toBe("S5");
+    expect(other?.detail).toContain("与该用户本次抽奖无关");
+  });
+
+  it("用户自己的链路健康、只有全局库存不平 → 用户没有故障断点", () => {
+    expect(findFirstBreak(mismatch(healthy()), ontology).kind).toBe("NONE");
+  });
+
+  it("次数锁拦下、没走到库存节点 → 库存不平不算它的断点，仍是预期结果", () => {
+    const s = mismatch(F3());
+    s.stock![0] = { ...s.stock![0]!, deductLogCount: 1 };
+    expect(findFirstBreak(s, ontology).kind).toBe("EXPECTED");
+  });
+
+  it("用户抽中该奖品时库存扣减失败 → 库存不平就是它的断点（F2），断点时刻是那次抽奖", () => {
+    const r = findFirstBreak(F2(), ontology);
+    if (r.kind !== "FAULT") throw new Error("应为故障断点");
+    expect(r.finding).toMatchObject({ stage: "S5", code: "STOCK_MISMATCH", at: AT("10:00:03") });
+  });
+});
+
 describe("不变量断点：边界情况", () => {
   it("空时间线（一条记录都没有）→ 没有断点", () => {
     const s: ChainSnapshot = {

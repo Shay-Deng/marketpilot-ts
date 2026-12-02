@@ -16,6 +16,9 @@ export interface InvariantHit {
   detail: string;
   // 相关记录 id，便于证据链定位
   refs: string[];
+  // false：异常确实存在，但投诉用户这次抽奖没受它影响（例如全局库存对账不平，而用户自己扣库存成功了）。
+  // 这类命中不能当用户的断点，只作为同时段的其他异常报告出来
+  affectsUser?: false;
 }
 
 export interface InvariantImpl {
@@ -179,15 +182,16 @@ export const INVARIANT_CHECKS: Record<string, InvariantImpl> = {
         // 延迟写回窗口之内的差异是正常的，不判
         if (a.lastDeductAt !== null && now - ms(a.lastDeductAt) <= p.writebackWindowSec * 1000) continue;
         const decrease = a.initialStock - a.redisRemaining;
-        if (decrease !== a.deductLogCount) {
-          hits.push(
-            fault(
-              candidates.get(a.awardId)!,
-              null,
-              `奖品 ${a.awardId} 的 Redis 库存减少了 ${decrease}，但抽奖扣减流水只有 ${a.deductLogCount} 条（初始 ${a.initialStock}，Redis 剩余 ${a.redisRemaining}，数据库剩余 ${a.dbRemaining}）`,
-              [a.awardId],
-            ),
-          );
+        if (decrease === a.deductLogCount) continue;
+        const detail = `奖品 ${a.awardId} 的 Redis 库存减少了 ${decrease}，但抽奖扣减流水只有 ${a.deductLogCount} 条（初始 ${a.initialStock}，Redis 剩余 ${a.redisRemaining}，数据库剩余 ${a.dbRemaining}）`;
+        // 对账是按奖品的全局状态做的：只有用户抽中这个奖品、走到了库存节点却没扣成功，才是这个用户的断点
+        const affected = s.tree!
+          .filter((d) => d.candidateAwardId === a.awardId && !d.stockDeducted && d.fallbackReason !== "QUOTA_LOCK")
+          .sort((x, y) => x.at.localeCompare(y.at))[0];
+        if (affected) {
+          hits.push(fault(affected.at, affected.orderId, detail, [a.awardId, affected.orderId]));
+        } else {
+          hits.push({ ...fault(candidates.get(a.awardId)!, null, `${detail}；该用户抽中这个奖品时没有因库存扣减失败受影响，与该用户本次抽奖无关`, [a.awardId]), affectsUser: false });
         }
       }
       return hits;

@@ -291,13 +291,20 @@ export function generateDataset(o: GenerateOptions): FakeDataset {
   // 时间早于所有抽奖的故障也要生效（例如注入时刻晚于最后一笔抽奖时不会发生，这里兜底）
   while (inj < injections.length) injections[inj++]!.apply();
 
-  // 干扰版：注入一个和本单无关的异常（别的奖品上的残留库存位锁 + 断点之后的运维事件和配置变更）
+  // 干扰版：注入和本单无关的异常（别的奖品上的残留库存位锁、断点之后的运维事件和配置变更、投诉用户抽完之后的全局库存不平）
   if (o.distractor) {
     const s104 = stock.get("104")!;
     s104.slotLocks.push({ slotKey: "104_orphan", at: iso("10:20:00"), orderId: null });
     ops(iso("10:20:00"), "REDIS_STOCK_MANUAL_EDIT", "award:104", "运维手工清理奖品 104 的库存位锁（未清理干净）");
     ops(iso("10:30:00"), "CONFIG_CHANGE", STRATEGY_ID, "调整活动页文案");
     changes.push({ changeId: "c9", at: iso("10:30:00"), summary: "调整活动页文案" });
+    // 同时存在的另一个故障：投诉用户抽完之后，有人手工把它抽中的奖品的 Redis 库存改成了 0（全局对账不平），
+    // 但用户这次扣库存是成功的，这个异常和本单无关，不能盖住用户自己的断点
+    const mine = ds.tree.find((d) => d.userId === target && d.stockDeducted);
+    if (mine) {
+      stock.get(mine.candidateAwardId)!.redis = 0;
+      ops(iso("10:25:00"), "REDIS_STOCK_MANUAL_EDIT", `award:${mine.candidateAwardId}`, `运维手工执行 SET 将奖品 ${mine.candidateAwardId} 的 Redis 库存改为 0`);
+    }
   }
 
   // 库存快照：数据库在写回窗口之外已经追平扣减流水
