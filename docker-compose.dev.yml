@@ -1,0 +1,41 @@
+# 本地开发依赖：Postgres 16 + pgvector、Redis 7（docs/plan.md M0）
+# 用法：docker compose -f docker-compose.dev.yml up -d
+# 端口只绑定 127.0.0.1；口令从 .env 读取，没配时用仅限本机的开发默认值
+name: marketpilot-dev
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mp_dev_only}
+      POSTGRES_DB: ${POSTGRES_DB:-marketpilot}
+      # 让容器内 psql 不带 -d 时默认连业务库，而不是和用户同名的库
+      PGDATABASE: ${POSTGRES_DB:-marketpilot}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # $$ 让 compose 原样传给容器内的 shell 展开
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:
+  redisdata:
