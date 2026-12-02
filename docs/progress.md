@@ -440,3 +440,56 @@ node scripts/accept-real-base.mjs http://127.0.0.1:3000 "" 2
 node scripts/accept-real-base.mjs http://127.0.0.1:3000 "" 2   # 期望全部 ✅
 pnpm eval:full --n 1 --save-db                                 # 期望「门禁：通过」
 ```
+
+---
+
+## M8 部署上线（2026-12-02，已完成，本机按生产编排验收；等你给服务器和域名）
+
+对应章节：§部署（滚动发布）、§降级阶梯、§成本与容量、§安全；plan.md M8。范围比 plan 大：真实底座已提前接好，所以生产编排也把真实底座带上（叠加层，可不用）。
+
+### 已完成
+- **镜像**：根 `Dockerfile` 多阶段（`app`：gateway / worker 共用，node 22 + tsx 直接跑 TS，非 root；`web`：Vite 构建产物 + Caddy）；`java/agent-adapter/Dockerfile`（Maven 构建 → JRE 21，非 root，readiness 健康检查）；`java/base-env/base-app/Dockerfile`（JRE 17 + 启动脚本，底座 jar 在构建时通过 `additional_contexts` 从 `${BIG_MARKET_HOME}/big-market-app/target` 拿，底座源码和 jar 都不进本仓库）
+- **`docker-compose.prod.yml`**：Postgres（pgvector）、Redis（AOF、noeviction）、gateway、worker ×2（`stop_grace_period: 30s`）、Caddy；只有 Caddy 开 80 / 443；`POSTGRES_PASSWORD` 没配拒绝启动
+- **`docker-compose.base.yml`（叠加层）**：底座中间件直接 `extends` 本机开发用的 `java/base-env/docker-compose.yml`（同一份定义），去掉所有对外端口，放到单独的 `base` 网络；底座应用、agent-adapter 进编排；agent-adapter 同时在两个网络上，是 MarketPilot 碰到底座的唯一入口；底座日志放共享卷，agent-adapter 只读挂载做决策索引；worker 显式清空 `AGENT_TICKET_SECRET`（只有 gateway 能签发审批票据）
+- **`deploy/Caddyfile`**：域名自动 HTTPS；`/api/*` 去前缀转给 gateway、`flush_interval -1`（SSE 不缓冲）；`/healthz/*` 转 gateway；静态资源 + SPA 回落
+- **`java/base-env/run-base.sh`**：各中间件地址、口令可用 `BASE_*` 环境变量覆盖，本机和容器里用同一个脚本
+- **演示防护**（代码在 M7 就做了，这次配进生产）：邀请码登录、按 IP 限流、每日模型花费上限（按 usage 记账，超了提示"今日演示额度已用完"）、Mock 模型可加每步延迟
+- **`scripts/accept-prod.sh`**：就绪 → 无邀请码 401 → 登录 → 提交 F1 → 对持有租约的 worker 容器发 SIGTERM → 核对接手、fence、工具不重复执行、SSE 序号连续
+- README：架构图补上真实底座、两种部署的服务器规格、逐步部署命令、上线验收、演示脚本加真实底座一段
+
+### 验收（Claude 自测结果，本机 Docker 按生产编排起全套，Caddy 映射到 8080）
+- `docker compose -f docker-compose.prod.yml -f docker-compose.base.yml up -d --build`：15 个容器全部起来、健康检查通过，冷启动约 1 分钟
+- `curl http://127.0.0.1:8080/healthz/ready` → 200 `{"ok":true,"eventHub":true}`；`/api/demo/scenarios` 不带邀请码 → 401
+- `scripts/accept-prod.sh http://127.0.0.1:8080 mp-local-1` → 全部 ✅：对持有租约的 worker-2 发 SIGTERM，worker-1 接手，fence 1 → 2，结论 ROOT_CAUSE_FOUND，没有工具被重复执行，SSE 41 条序号连续、收到 run.completed
+- 真实底座经 Caddy（`/api`）+ 真实模型 qwen-flash：`node scripts/accept-real-base.mjs http://127.0.0.1:8080/api mp-local-1 3` 后又跑 2 轮，合计 F1 5/5（补发审批、幂等都通过）、F2 5/5、F4 4/5、F6 5/5；修完下面两处之后的最后 2 轮 8/8
+- `DAILY_MODEL_BUDGET_USD=0` 重启后提交排查 → 429「今日演示的模型额度已用完，请明天再来」，改回后恢复
+- lint、typecheck、全部单测、`eval:quick` 门禁、`mvn test` 通过
+
+在全新的底座库上验收发现并修了两处：
+1. **F2 在全新库上会被底座种子缺陷盖住**：注入时目标用户连抽好几次，抽满 3 次后再抽中奖品 105 会走到 tree_lock_3「解锁后直连兜底」的种子缺陷，那是更靠前的 S4 断点，排查按规则报 S4（Agent 判得没错，是注入器选人不对）。本机开发库里那个用户早就抽过很多次，所以之前没暴露。→ F2 / F4 选投诉人时跳过走到过这条路径的用户
+2. **真实模型偶尔把无关的旧运维事件写进根因**（例如上一轮 F2 的"库存改成 0"），数字校验拦下、重写一次仍犯，按规则判 INCONCLUSIVE。→ 重写提示里明确"整句删掉、只依据列出的强证据写"
+
+### 偏离设计（附原因）
+- 生产编排里带上了真实底座（plan 的 M8 只写了仿真底座）。原因：真实底座已经提前接好，面试演示要用
+- "只读演示"的落法：Agent 自己没有任何写工具；唯一的写操作是报告里的"补发"处置，必须人在审批卡上批准，Java 命令网关验票 + 健康门禁 + 幂等后才执行。拿到邀请码的人都能批准——演示需要，正式环境要换成真实的审批人身份
+
+### 已自行决定
+- 底座中间件复用 `java/base-env/docker-compose.yml` 的定义（`extends`），不再抄一份。原因：本机开发和线上同一份配置，不会漂移
+- 底座的 Redis 在叠加层里叫 `base-redis`（和 MarketPilot 自己的 `redis` 重名）；mysql / elasticsearch / canal-server 保留原名，因为底座自带的 canal 配置写死了这些主机名
+- 线上默认打开故障注入器（`AGENT_INJECT_ENABLED=true`）：演示就是现场注入；注入只改底座测试数据，下一次注入前或 `POST /base/reset` 自动还原
+- 线上仍不跑 xxl-job：底座"Redis 扣减 → 数据库库存"的回写任务不执行，对演示无影响（读端口按位锁数核对，不误报）
+
+### 需要你做（上线前）
+1. **一台服务器**：带真实底座要 **4 核 8G、60G 磁盘**（只演示仿真底座 2 核 4G 就够）。大陆地域的服务器用域名要先 ICP 备案（一般 1–3 周）；不想等就选**香港**地域，不用备案
+2. **一个域名**：加一条 A 记录指到服务器公网 IP（例如 `demo.你的域名`）
+3. 把服务器的 SSH 登录方式给我，或者按 README「部署上线」自己执行；底座仓库要传到服务器上打 jar（不能进公开仓库）
+
+### 怎么验收（在服务器上）
+```bash
+docker compose -f docker-compose.prod.yml -f docker-compose.base.yml up -d --build
+curl https://demo.你的域名/healthz/ready                           # 200 {"ok":true,"eventHub":true}
+curl -i https://demo.你的域名/api/demo/scenarios                   # 401
+scripts/accept-prod.sh https://demo.你的域名 <邀请码>                 # 全部 ✅
+node scripts/accept-real-base.mjs https://demo.你的域名/api <邀请码>  # 全部 ✅
+```
+预算：`.env` 里 `DAILY_MODEL_BUDGET_USD=0` 后重新执行第一条命令，页面上提交排查 → "今日演示额度已用完"。
