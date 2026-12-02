@@ -20,11 +20,11 @@ export const EXTRACT_FN: ModelFunction<ExtractArgs> = {
 
 // ② 决策：提出假设，选下一个取证点或者出报告
 export const DecideArgs = z.object({
-  hypothesis: z.string().min(1).max(500).describe("当前对根因的假设，必须基于已有证据"),
+  hypothesis: z.string().min(1).max(1000).describe("当前对根因的假设，必须基于已有证据；两三句话"),
   action: z.enum(["collect", "report"]).describe("collect：再取一个证据；report：证据已够，出报告"),
   tool: z.string().max(64).optional().describe("action=collect 时要调用的工具名"),
   args: z.record(z.string(), z.unknown()).optional().describe("工具参数；userId、activityId、window 不填时用本次排查的默认值"),
-  reason: z.string().max(300).describe("为什么取这个证据，或者为什么可以出报告"),
+  reason: z.string().max(800).describe("为什么取这个证据，或者为什么可以出报告；一两句话"),
 });
 export type DecideArgs = z.infer<typeof DecideArgs>;
 

@@ -217,7 +217,6 @@ export function buildRcaGraph(deps: RcaDeps) {
       breakLine,
       `当前假设：${s.hypothesis ?? "（无）"}`,
       `已用决策轮数：${s.rounds}/${limits.maxRounds}`,
-      task,
     ].join("\n");
     const L3 = Object.values(s.evidence).map((e) => ({
       evidenceId: e.evidenceId,
@@ -225,10 +224,72 @@ export function buildRcaGraph(deps: RcaDeps) {
     }));
     const L4 = s.messages.slice(-6).map((m) => ({ id: m.id, text: m.text }));
     const { text } = renderContext({ L0: SYSTEM_PROMPT, L1: s.constraints, L2, L3, L4 }, limits.maxContextChars);
+    // 本轮要求放在最后：工具返回的大段数据在中间，要求写在前面时模型容易被最近的数据带偏
     return [
       { role: "system", content: SYSTEM_PROMPT },
-      { role: "user", content: text },
+      { role: "user", content: `${text}\n\n【本轮要求】\n${task}` },
     ];
+  }
+
+  // 故障断点下还没调用、能产出 L3 / L4 证据的关联查询（derive.ts）：同时段聚合、断点前的变更、规则树配置
+  function remainingCorrelation(s: RcaStateT): string[] {
+    const br = s.breakResult;
+    if (br?.kind !== "FAULT") return [];
+    // S4 的 L3 来自规则树静态检查（getActivityConfig），其余阶段来自同时段聚合；L4 都来自断点前的变更
+    const tools = br.finding.stage === "S4" ? ["getActivityConfig", "getOpsEvents"] : ["getStageStats", "getOpsEvents"];
+    return tools.filter((t) => !(t in s.collected));
+  }
+
+  // 取证 / 出报告的规则提示：由代码按断点结果和已取证据算出来，写进提示里。
+  // 结论仍由模型写、由校验兜底；这里只是把"校验会怎么判"提前告诉模型，免得能力弱一些的模型走弯路
+  function guidance(s: RcaStateT, forReport: boolean): string {
+    const br = s.breakResult;
+    const done = Object.keys(s.collected);
+    const lines: string[] = [];
+    if (!forReport) lines.push(`已经调用过的工具（不要重复调用）：${done.length ? done.join("、") : "无"}`);
+    if (br?.kind === "FAULT") {
+      const f = br.finding;
+      const strong = Object.values(s.evidence).filter((e) => e.level >= 3);
+      const breakEv = Object.values(s.evidence).filter((e) => e.kind === "BREAK");
+      if (!forReport) {
+        const need = remainingCorrelation(s);
+        lines.push(`断点是故障 ${f.stage}/${f.code}。给出 ROOT_CAUSE_FOUND 需要 L3 或 L4 证据（同时段聚合、配置缺陷、断点前的变更）；只有 L2 断点证据时结论会被判为 INCONCLUSIVE。`);
+        lines.push(
+          need.length
+            ? `还没调用、能产出 L3/L4 证据的工具：${need.join("、")}${need.includes("getStageStats") ? `（getStageStats 的 stage 填 ${f.stage}）` : ""}。先把它们取完再出报告。`
+            : "能产出关联证据的工具都已调用，可以出报告。",
+        );
+      } else {
+        lines.push(
+          strong.length
+            ? `断点是故障 ${f.stage}/${f.code}，已有 L3/L4 证据：verdict 填 ROOT_CAUSE_FOUND，rootCause.stage 填 ${f.stage}、code 填 ${f.code}。`
+            : `断点是故障 ${f.stage}/${f.code}，但没有 L3/L4 证据：verdict 填 INCONCLUSIVE，unknowns 里写缺少关联证据。`,
+        );
+        const cite = [...breakEv, ...strong];
+        if (cite.length) lines.push(`至少引用这些证据（level 照抄）：${cite.map((e) => `${e.evidenceId}（L${e.level} ${e.kind}）`).join("、")}`);
+        // 原始运维事件列表覆盖的时段很长，里面有更早、和这次无关的事件；根因以算子筛过的关联证据为准
+        if (strong.length) {
+          lines.push("根因按下面这些由代码筛选出的关联证据来写，不要从原始运维事件列表里另挑别的事件：");
+          for (const e of strong) lines.push(`- ${e.evidenceId}（L${e.level} ${e.kind}）：${e.summary}`);
+        }
+      }
+    } else if (br?.kind === "EXPECTED") {
+      const exp = Object.values(s.evidence).filter((e) => e.kind === "EXPECTED_OUTCOME");
+      lines.push(
+        `断点算子判定这是预期结果 ${br.finding.code}，不是故障：系统按业务规则正常处理（例如被责任链接管的订单本来就不进规则树，规则树没有记录是正常的）。` +
+          (forReport ? "verdict 填 NO_ISSUE。" : "不需要再取证，直接出报告（action=report）。"),
+      );
+      if (forReport && exp.length) lines.push(`引用预期结果证据（level 照抄）：${exp.map((e) => `${e.evidenceId}（L${e.level}）`).join("、")}`);
+    } else if (br?.kind === "NONE") {
+      lines.push("断点算子逐段核对后没有发现断点；没有未检查的阶段时可以给 NO_ISSUE。");
+    }
+    if (forReport) {
+      lines.push(
+        "rootCause.summary 用一句话说清原因，不要写时间戳、百分比或任何自己算出来的数字；要写数字只能照抄被引用证据摘要里原样出现的数字（会被逐个核对）。",
+      );
+      lines.push("unknowns 只写真正没查清的点，没有就给空数组；证据摘要只复述证据原文，不要写原文里没有的数字。");
+    }
+    return lines.join("\n");
   }
 
   // 模型给的参数里，排查对象（用户、活动）强制用本次的值，时间窗和阶段缺省时补上
@@ -387,20 +448,31 @@ export function buildRcaGraph(deps: RcaDeps) {
       rounds: s.rounds,
     };
     try {
-      const res = await deps.model.call({
-        purpose: "decide",
-        messages: render(s, `可用的取证工具：\n${tools}\n\n请调用 ${DECIDE_FN.name}：继续取证（action=collect）或者出报告（action=report）。`),
-        fn: DECIDE_FN,
-        state: view,
-        ...(config.signal ? { signal: config.signal } : {}),
-      });
+      const ask = (extra: string) =>
+        deps.model.call({
+          purpose: "decide",
+          messages: render(s, `可用的取证工具：\n${tools}\n\n${guidance(s, false)}${extra}\n\n请调用 ${DECIDE_FN.name}：继续取证（action=collect）或者出报告（action=report）。`),
+          fn: DECIDE_FN,
+          state: view,
+          ...(config.signal ? { signal: config.signal } : {}),
+        });
+      let res = await ask("");
+      let modelRounds = 1;
+      // 选了已经调用过的工具：结果不会变，只会白白消耗一轮；提醒一次让它重选
+      if (res.args.action === "collect" && res.args.tool && res.args.tool in s.collected) {
+        const left = remainingCorrelation(s);
+        res = await ask(
+          `\n\n你刚才选的 ${res.args.tool} 已经调用过，再调一次结果也一样。${left.length ? `请改选：${left.join(" 或 ")}。` : "请从还没调用的工具里选，或者出报告。"}`,
+        );
+        modelRounds++;
+      }
       const d = res.args;
       await emit({ runId: s.runId, type: "message.delta", payload: { text: `假设：${d.hypothesis}\n${d.action === "collect" ? `下一步：${d.tool}（${d.reason}）` : `出报告：${d.reason}`}\n` } });
       return {
         hypothesis: d.hypothesis,
         pending: d.action === "collect" && d.tool ? { tool: d.tool, args: d.args ?? {}, reason: d.reason } : null,
         rounds: 1,
-        modelRounds: 1,
+        modelRounds,
         steps: 1,
       };
     } catch (err) {
@@ -463,7 +535,7 @@ export function buildRcaGraph(deps: RcaDeps) {
     try {
       const res = await deps.model.call({
         purpose: "report",
-        messages: render(s, `请调用 ${REPORT_FN.name} 提交报告。${feedback}`),
+        messages: render(s, `${guidance(s, true)}\n\n请调用 ${REPORT_FN.name} 提交报告。${feedback}`),
         fn: REPORT_FN,
         state: view,
         ...(config.signal ? { signal: config.signal } : {}),

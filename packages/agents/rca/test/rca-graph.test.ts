@@ -6,12 +6,15 @@ import {
   InMemoryInvocationLog,
   InMemoryResultStore,
   type ModelGateway,
+  type ModelRequest,
+  type ModelResponse,
   ToolRegistry,
 } from "@marketpilot/harness";
 import { describe, expect, it } from "vitest";
 import { compileRcaGraph, type RcaDeps } from "../src/graph.js";
 import { MockModel, type MockModelOptions } from "../src/mock-model.js";
 import { runRca } from "../src/run.js";
+import type { DecideView } from "../src/views.js";
 import { DATA_AS_OF, F1, F1_OPS, F1_STATS, F3, ontology, stubPort, TICKET } from "./fixtures.js";
 
 function setup(port: MarketingReadPort, model: ModelGateway, extra: Partial<RcaDeps> = {}) {
@@ -101,6 +104,37 @@ describe("RCA 图 · Mock 模型", () => {
     const { state } = await run(stubPort(F1(), { ops: F1_OPS }), { repeatCollect: true });
     expect(state.finalReport!.verdict).toBe("INCONCLUSIVE");
     expect(state.rounds).toBeLessThanOrEqual(8);
+  });
+
+  it("模型选了已经调用过的工具：提醒一次让它重选，不会因为连续没有新证据而提前收场", async () => {
+    // 能力弱一些的真实模型会反复选同一个工具：第一次取完统计后还想再取，只有被提醒后才换
+    class StubbornModel implements ModelGateway {
+      readonly inner = new MockModel();
+      reminded = 0;
+      prompts: string[] = [];
+      async call<T>(req: ModelRequest<T>): Promise<ModelResponse<T>> {
+        if (req.purpose === "decide") {
+          const text = req.messages.map((m) => m.content).join("\n");
+          this.prompts.push(text);
+          const reminded = text.includes("已经调用过，再调一次结果也一样");
+          if (reminded) this.reminded++;
+          if ((req.state as DecideView).collectedTools.includes("getStageStats") && !reminded) {
+            const args = req.fn.schema.parse({ hypothesis: "再看一次统计", action: "collect", tool: "getStageStats", args: { stage: "S7" }, reason: "再确认" });
+            return { args, model: "stub", usage: { promptTokens: 0, completionTokens: 0 }, fallback: false };
+          }
+        }
+        return this.inner.call(req);
+      }
+    }
+    const model = new StubbornModel();
+    const { deps } = setup(stubPort(F1(), { stats: F1_STATS, ops: F1_OPS }), model);
+    const state = await runRca(compileRcaGraph(deps), { runId: "run_test_1", input });
+    expect(model.reminded).toBeGreaterThan(0);
+    expect(state.finalReport!.verdict).toBe("ROOT_CAUSE_FOUND");
+    expect(state.finalReport!.confidence).toBe("high");
+    // 提示里由代码列出还差哪些关联取证，以及已经调用过的工具
+    expect(model.prompts[0]).toContain("还没调用、能产出 L3/L4 证据的工具：getStageStats、getOpsEvents");
+    expect(model.prompts.at(-1)).toContain("已经调用过的工具（不要重复调用）：");
   });
 
   it("模型不可用：抽取失败且没带 id → INCONCLUSIVE，不抛出图外", async () => {
