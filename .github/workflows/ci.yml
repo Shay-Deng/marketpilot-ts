@@ -1,0 +1,46 @@
+# CI：lint、typecheck、test 三项（docs/plan.md M0）
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      # pnpm 版本取自根 package.json 的 packageManager 字段
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # 全仓 eslint + agents 依赖图检查 + 边界规则自测（确认规则本身没失效）
+      - name: Lint
+        run: |
+          pnpm lint
+          pnpm lint:boundary-selftest
+
+      - name: Typecheck
+        run: pnpm -r typecheck
+
+      # 测试默认用 Mock 模型，不需要任何密钥
+      - name: Test
+        run: pnpm -r test
