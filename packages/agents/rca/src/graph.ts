@@ -531,7 +531,10 @@ export function buildRcaGraph(deps: RcaDeps) {
       return { finalReport: stoppedReport(all, s.stopReason ?? "工单抽取失败", s.breakResult), draft: null, reportAttempts: 1, steps: 1 };
     }
     const view: ReportView = { breakResult: s.breakResult, evidence: Object.values(s.evidence), validationIssues: s.validationIssues };
-    const feedback = s.validationIssues.length ? `\n上一次的报告没有通过校验，请修正：\n${s.validationIssues.map((i) => `- ${i}`).join("\n")}` : "";
+    // 重写时说清怎么改：真实模型常把无关的旧事件（带数字）写进摘要，只指出问题它会原样再犯
+    const feedback = s.validationIssues.length
+      ? `\n上一次的报告没有通过校验，请修正：\n${s.validationIssues.map((i) => `- ${i}`).join("\n")}\n改法：把含这些内容的说法整句删掉，不要换个写法再提；只依据上面列出的强证据写，不要引入它们之外的事件。`
+      : "";
     try {
       const res = await deps.model.call({
         purpose: "report",
