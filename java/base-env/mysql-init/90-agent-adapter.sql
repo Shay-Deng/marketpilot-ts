@@ -106,3 +106,44 @@ CREATE TABLE IF NOT EXISTS agent_award_hold (
   UNIQUE KEY uq_order_award (order_id, award_id),
   KEY idx_user (user_id, activity_id)
 ) COMMENT='待发放表';
+
+-- 抽奖决策索引：底座不落决策日志，但每次抽奖都会在应用日志里打出责任链、规则树每个节点的结果。
+-- agent-adapter 只读地跟踪底座日志文件，按线程把同一次抽奖的几行拼起来，存成一行（S3 责任链 / S4 规则树 / S5 库存检查用）
+CREATE TABLE IF NOT EXISTS agent_draw_decision (
+  order_id           VARCHAR(32)  NOT NULL PRIMARY KEY,
+  user_id            VARCHAR(128) NOT NULL,
+  activity_id        BIGINT       NOT NULL,
+  strategy_id        BIGINT       NULL,
+  draw_time          DATETIME(3)  NOT NULL,
+  -- 责任链最终节点：BLACKLIST / WEIGHT / DEFAULT
+  chain_node         VARCHAR(16)  NULL,
+  -- 责任链给出的奖品（DEFAULT 时为按概率抽中的候选奖品）
+  chain_award_id     INT          NULL,
+  -- 责任链接管（黑名单、权重）后不进规则树
+  takeover           TINYINT(1)   NOT NULL DEFAULT 0,
+  candidate_award_id INT          NULL,
+  tree_id            VARCHAR(32)  NULL,
+  -- 规则树经过的节点和结果码，形如 rule_lock:0000,rule_stock:0001
+  tree_path          VARCHAR(256) NULL,
+  award_id           INT          NULL,
+  source_file        VARCHAR(256) NOT NULL,
+  KEY idx_user (user_id, activity_id, draw_time),
+  KEY idx_activity (activity_id, draw_time)
+) COMMENT='抽奖决策索引（由底座应用日志解析）';
+
+-- 日志跟踪进度：文件身份（inode）变了或文件变短视为已轮转，从头读
+CREATE TABLE IF NOT EXISTS agent_log_offset (
+  file_path    VARCHAR(256) NOT NULL PRIMARY KEY,
+  file_key     VARCHAR(128) NOT NULL,
+  read_offset  BIGINT       NOT NULL,
+  update_time  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+) COMMENT='底座日志跟踪进度';
+
+-- 故障注入的撤销记录（只在测试环境用）：下一次注入前按这里把底座恢复原样
+CREATE TABLE IF NOT EXISTS agent_inject_undo (
+  id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  kind         VARCHAR(32)  NOT NULL,
+  target       VARCHAR(256) NOT NULL,
+  original     VARCHAR(256) NULL,
+  create_time  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+) COMMENT='故障注入撤销记录';

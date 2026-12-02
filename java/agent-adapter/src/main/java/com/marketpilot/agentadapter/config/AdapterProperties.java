@@ -14,7 +14,7 @@ public record AdapterProperties(
         HealthGate healthGate,
         Inject inject) {
 
-    public record Base(String jdbcPrefix, String roUser, String roPassword, int dbCount, int tbCount, String zone, String esUrl, String sendAwardQueue) {}
+    public record Base(String jdbcPrefix, String roUser, String roPassword, int dbCount, int tbCount, String zone, String esUrl, String sendAwardQueue, String logPath, String logZone) {}
 
     public record Own(String jdbcUrl, String user, String password) {}
 

@@ -53,6 +53,10 @@ agent:
     es-url: ${BASE_ES_URL:http://127.0.0.1:9200}
     # 发奖消息的队列名（底座 spring.rabbitmq.topic.send_award）
     send-award-queue: send_award
+    # 底座应用日志（logback 的 log_info.log），只读跟踪，用来还原每次抽奖的责任链 / 规则树决策；不配就不启用
+    log-path: ${BASE_LOG_PATH:}
+    # 底座日志时间戳的时区 = 底座 JVM 的默认时区（和数据库的墙上时间时区不一定一样）；不配就用本进程的默认时区（同机部署时一致）
+    log-zone: ${BASE_LOG_ZONE:}
   own:
     jdbc-url: ${AGENT_DB_URL:jdbc:mysql://127.0.0.1:13306/agent_adapter}
     user: ${AGENT_DB_USER:agent_rw}

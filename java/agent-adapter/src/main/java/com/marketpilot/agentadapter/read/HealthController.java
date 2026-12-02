@@ -3,6 +3,7 @@ package com.marketpilot.agentadapter.read;
 import com.marketpilot.agentadapter.base.BaseDb;
 import com.marketpilot.agentadapter.base.OwnDb;
 import com.marketpilot.agentadapter.config.AdapterProperties;
+import com.marketpilot.agentadapter.decision.DecisionLogIndexer;
 import com.marketpilot.agentadapter.es.EsClient;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -22,14 +23,16 @@ public class HealthController {
     private final EsClient es;
     private final RabbitAdmin rabbit;
     private final AdapterProperties props;
+    private final DecisionLogIndexer decisions;
 
-    public HealthController(BaseDb base, OwnDb own, StringRedisTemplate redis, EsClient es, RabbitAdmin rabbit, AdapterProperties props) {
+    public HealthController(BaseDb base, OwnDb own, StringRedisTemplate redis, EsClient es, RabbitAdmin rabbit, AdapterProperties props, DecisionLogIndexer decisions) {
         this.base = base;
         this.own = own;
         this.redis = redis;
         this.es = es;
         this.rabbit = rabbit;
         this.props = props;
+        this.decisions = decisions;
     }
 
     @GetMapping("/agent/v1/health")
@@ -49,6 +52,8 @@ public class HealthController {
         }
         m.put("sendAwardConsumers", consumers);
         m.put("injectEnabled", props.inject().enabled());
+        // 抽奖决策索引（底座日志跟踪）是否在工作
+        m.put("decisionLog", decisions.status());
         return m;
     }
 

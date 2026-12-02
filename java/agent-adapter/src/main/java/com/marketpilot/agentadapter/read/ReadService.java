@@ -6,6 +6,8 @@ import com.marketpilot.agentadapter.base.BaseDb;
 import com.marketpilot.agentadapter.base.OwnDb;
 import com.marketpilot.agentadapter.config.AdapterProperties;
 import com.marketpilot.agentadapter.config.ApiException;
+import com.marketpilot.agentadapter.decision.DecisionLogIndexer;
+import com.marketpilot.agentadapter.decision.DrawLogParser;
 import com.marketpilot.agentadapter.es.EsClient;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -15,6 +17,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -25,7 +28,8 @@ import org.springframework.stereotype.Service;
 
 // 读端口在真实底座上的实现：出参形状与 packages/contracts/src/read-port.ts 一一对应，时间一律 UTC ISO。
 // 底座没有的东西（决策日志、运维事件、风险名单、待发放）按下面的约定处理，并在 docs/progress.md 里说明：
-//   S3 责任链 / S4 规则树：底座不落决策日志，按配置 + 中奖结果推断
+//   S3 责任链 / S4 规则树：底座不落决策表，但应用日志里有每次抽奖的责任链和规则树节点结果；
+//     由 DecisionLogIndexer 解析进 agent_draw_decision，优先用它；没有日志记录的订单按配置 + 中奖结果推断
 //   S7 发奖任务：底座 task 表的 completed 只表示 MQ 已发出；"任务完成"以中奖记录变为 completed（已到账）为准
 //   S8 入账：底座发积分只改账户余额、不落逐笔流水，中奖记录 completed 与加积分在同一事务，视为入账记录
 @Service
@@ -37,13 +41,15 @@ public class ReadService {
     private final EsClient es;
     private final StringRedisTemplate redis;
     private final AdapterProperties props;
+    private final DecisionLogIndexer indexer;
 
-    public ReadService(BaseDb base, OwnDb own, EsClient es, StringRedisTemplate redis, AdapterProperties props) {
+    public ReadService(BaseDb base, OwnDb own, EsClient es, StringRedisTemplate redis, AdapterProperties props, DecisionLogIndexer indexer) {
         this.base = base;
         this.own = own;
         this.es = es;
         this.redis = redis;
         this.props = props;
+        this.indexer = indexer;
     }
 
     private static String now() {
@@ -188,7 +194,50 @@ public class ReadService {
         return ordered("dataAsOf", now(), "orders", orders);
     }
 
-    // ---------- S3 责任链（推断） ----------
+    // ---------- 抽奖决策索引（底座日志） ----------
+
+    // 用户在本活动的已索引决策，按订单号；时间窗两端各放宽 1 分钟（日志时间与订单时间有毫秒级差异）
+    private Map<String, DrawLogParser.Decision> loggedDecisions(String userId, String activityId, String from, String to) {
+        Map<String, DrawLogParser.Decision> m = new HashMap<>();
+        for (Map<String, Object> r : own.jdbc().queryForList(
+                "select * from agent_draw_decision where user_id = ? and activity_id = ? and draw_time >= ? and draw_time < ? order by draw_time limit ?",
+                userId, Long.parseLong(activityId), base.local(from).minusMinutes(1), base.local(to).plusMinutes(1), props.maxRows())) {
+            DrawLogParser.Decision d = toDecision(r);
+            m.put(d.orderId(), d);
+        }
+        return m;
+    }
+
+    private static DrawLogParser.Decision toDecision(Map<String, Object> r) {
+        List<DrawLogParser.Step> path = new ArrayList<>();
+        String p = (String) r.get("tree_path");
+        if (p != null && !p.isBlank()) {
+            for (String s : p.split(",")) {
+                String[] kv = s.split(":", 2);
+                path.add(new DrawLogParser.Step(kv[0], kv[1]));
+            }
+        }
+        return new DrawLogParser.Decision(
+                (String) r.get("order_id"),
+                (String) r.get("user_id"),
+                ((Number) r.get("activity_id")).longValue(),
+                r.get("strategy_id") == null ? null : ((Number) r.get("strategy_id")).longValue(),
+                (LocalDateTime) r.get("draw_time"),
+                (String) r.get("chain_node"),
+                r.get("chain_award_id") == null ? null : ((Number) r.get("chain_award_id")).intValue(),
+                Boolean.TRUE.equals(r.get("takeover")) || (r.get("takeover") instanceof Number n && n.intValue() == 1),
+                r.get("candidate_award_id") == null ? null : ((Number) r.get("candidate_award_id")).intValue(),
+                (String) r.get("tree_id"),
+                path,
+                r.get("award_id") == null ? null : ((Number) r.get("award_id")).intValue());
+    }
+
+    // 规则树节点在对外契约里的 id：树 id + 节点，例如 tree_luck_award.rule_stock（策略下有多棵树，合并成一张图）
+    private static String nodeId(String treeId, String ruleKey) {
+        return treeId + "." + ruleKey;
+    }
+
+    // ---------- S3 责任链（优先用日志决策，没有时推断） ----------
 
     public Map<String, Object> chainDecision(String userId, String activityId, String from, String to) {
         Activity act = activity(activityId);
@@ -200,12 +249,19 @@ public class ReadService {
         // 用户在本活动的累计已用抽奖次数，决定是否进入权重档位
         int used = count(db, "select count(*) from " + base.table("user_raffle_order", userId)
                 + " where user_id = ? and activity_id = ? and order_state = 'used'", userId, Long.parseLong(activityId));
+        Map<String, DrawLogParser.Decision> logged = loggedDecisions(userId, activityId, from, to);
         List<Map<String, Object>> decisions = new ArrayList<>();
         for (Map<String, Object> o : usedOrders(userId, activityId, from, to)) {
             String node;
             boolean takeover;
             String awardId = null;
-            if (bl.users().contains(userId)) {
+            DrawLogParser.Decision ld = logged.get((String) o.get("order_id"));
+            if (ld != null && ld.chainNode() != null) {
+                // 底座日志里的真实决策：黑名单、权重接管后直接返回，不进规则树
+                node = ld.chainNode();
+                takeover = ld.takeover();
+                awardId = takeover && ld.awardId() != null ? String.valueOf(ld.awardId()) : null;
+            } else if (bl.users().contains(userId)) {
                 node = "BLACKLIST";
                 takeover = true;
                 awardId = bl.awardId();
@@ -225,23 +281,42 @@ public class ReadService {
         return ordered("dataAsOf", now(), "decisions", decisions);
     }
 
-    // ---------- S4 规则树（推断） ----------
+    // ---------- S4 规则树（优先用日志决策，没有时推断） ----------
 
     public Map<String, Object> treeDecision(String userId, String activityId, String from, String to) {
         Activity act = activity(activityId);
         boolean takenOver = blacklist(act.strategyId()).users().contains(userId) || riskRow(userId, activityId) != null;
+        Map<String, DrawLogParser.Decision> logged = loggedDecisions(userId, activityId, from, to);
         List<Map<String, Object>> decisions = new ArrayList<>();
-        // 责任链接管的单不进规则树
-        if (!takenOver) {
-            Map<String, String> treeOfAward = new HashMap<>();
-            base.config().query("select award_id, rule_models from strategy_award where strategy_id = ?",
-                    rs -> {
-                        treeOfAward.put(rs.getString(1), rs.getString(2));
-                    },
-                    act.strategyId());
-            for (Map<String, Object> r : awardRows(userId, activityId, from, to)) {
+        Map<String, String> treeOfAward = new HashMap<>();
+        base.config().query("select award_id, rule_models from strategy_award where strategy_id = ?",
+                rs -> {
+                    treeOfAward.put(rs.getString(1), rs.getString(2));
+                },
+                act.strategyId());
+        for (Map<String, Object> r : awardRows(userId, activityId, from, to)) {
+            DrawLogParser.Decision ld = logged.get((String) r.get("order_id"));
+            if (ld != null && ld.chainNode() != null) {
+                // 责任链接管的单不进规则树
+                if (ld.takeover() || ld.candidateAwardId() == null) continue;
+                List<String> path = new ArrayList<>();
+                for (DrawLogParser.Step st : ld.path()) path.add(nodeId(ld.treeId(), st.node()));
+                decisions.add(ordered(
+                        "orderId", r.get("order_id"),
+                        "at", base.iso(ld.at()),
+                        "path", path,
+                        "outcome", ld.fallback() ? "FALLBACK" : "AWARD",
+                        "fallbackReason", ld.fallbackReason(),
+                        "stockDeducted", ld.stockDeducted(),
+                        "candidateAwardId", String.valueOf(ld.candidateAwardId()),
+                        "awardId", String.valueOf(ld.awardId() != null ? ld.awardId() : r.get("award_id"))));
+                continue;
+            }
+            // 没有日志记录：按中奖结果推断（视为正常抽中，责任链接管的单不进规则树）
+            if (!takenOver) {
                 String awardId = String.valueOf(r.get("award_id"));
-                List<String> path = treePath(treeOfAward.get(awardId));
+                String tree = treeOfAward.get(awardId);
+                List<String> path = treePath(tree).stream().map(k -> nodeId(tree, k)).toList();
                 decisions.add(ordered(
                         "orderId", r.get("order_id"),
                         "at", base.iso((LocalDateTime) r.get("award_time")),
@@ -253,6 +328,7 @@ public class ReadService {
                         "awardId", awardId));
             }
         }
+        decisions.sort((x, y) -> ((String) x.get("at")).compareTo((String) y.get("at")));
         return ordered("dataAsOf", now(), "decisions", decisions);
     }
 
@@ -278,10 +354,11 @@ public class ReadService {
             // 底座每扣一次库存，就用扣减后的剩余值 SETNX 一个"库存位锁" key_{剩余}；
             // 剩余落在 [Redis 剩余, 数据库剩余) 之间的锁 = 还没写回数据库的扣减流水。
             // 有人手工改小 Redis 时，减少量会比锁的数量多，这就是 S5 的 STOCK_MISMATCH
+            // 只数离数据库剩余最近的 5000 个位置：正常情况下未写回的扣减远少于这个数
             int deductLog = 0;
-            if (redisRemaining != null && db > redisRemaining && db - redisRemaining <= 5000) {
+            if (redisRemaining != null && db > redisRemaining) {
                 List<String> keys = new ArrayList<>();
-                for (int n = redisRemaining; n < db; n++) keys.add(key + "_" + n);
+                for (int n = Math.max(redisRemaining, db - 5000); n < db; n++) keys.add(key + "_" + n);
                 Long c = redis.countExistingKeys(keys);
                 deductLog = c == null ? 0 : c.intValue();
             }
@@ -305,15 +382,21 @@ public class ReadService {
         Activity act = activity(activityId);
         Blacklist bl = blacklist(act.strategyId());
         boolean blacklisted = bl.users().contains(userId);
+        Map<String, DrawLogParser.Decision> logged = loggedDecisions(userId, activityId, from, to);
         List<Map<String, Object>> records = new ArrayList<>();
         for (Map<String, Object> r : awardRows(userId, activityId, from, to)) {
             String awardId = String.valueOf(r.get("award_id"));
+            DrawLogParser.Decision ld = logged.get((String) r.get("order_id"));
+            // 有日志决策时：走了兜底节点，或被黑名单接管，才是兜底奖品
+            boolean fallback = ld != null && ld.chainNode() != null
+                    ? ld.fallback() || "BLACKLIST".equals(ld.chainNode())
+                    : blacklisted && awardId.equals(bl.awardId());
             records.add(ordered(
                     "orderId", r.get("order_id"),
                     "awardId", awardId,
                     "at", base.iso((LocalDateTime) r.get("award_time")),
                     "state", "completed".equals(r.get("award_state")) ? "COMPLETED" : "CREATE",
-                    "isFallback", blacklisted && awardId.equals(bl.awardId())));
+                    "isFallback", fallback));
         }
         return ordered("dataAsOf", now(), "records", records);
     }
@@ -373,31 +456,48 @@ public class ReadService {
         long sid = act.strategyId();
         String luck = luckAward(sid);
         List<Map<String, Object>> awards = new ArrayList<>();
-        String lockTree = null;
+        // 策略下用到的全部规则树；主树 = 中奖概率最高的奖品用的那棵
+        Set<String> trees = new LinkedHashSet<>();
+        String mainTree = null;
+        double mainRate = -1;
         for (Map<String, Object> a : base.config().queryForList(
                 "select award_id, award_title, award_rate, rule_models from strategy_award where strategy_id = ? order by sort", sid)) {
             String awardId = String.valueOf(a.get("award_id"));
             String tree = (String) a.get("rule_models");
-            if (lockTree == null && tree != null && tree.startsWith("tree_lock")) lockTree = tree;
+            if (tree != null && !tree.isBlank()) {
+                trees.add(tree);
+                double rate = ((Number) a.get("award_rate")).doubleValue();
+                if (rate > mainRate) {
+                    mainRate = rate;
+                    mainTree = tree;
+                }
+            }
             // 中奖概率低于 1% 的视为高价值奖品
             boolean high = ((Number) a.get("award_rate")).doubleValue() < 0.01;
             awards.add(ordered("awardId", awardId, "name", a.get("award_title"), "highValue", high, "isFallback", awardId.equals(luck)));
         }
-        // 契约里只有一棵树：取第一棵带次数锁的树
-        String treeId = lockTree != null ? lockTree : "tree_luck_award";
+        // 契约里只有一棵树：把策略下的几棵树合并成一张图，节点 id 带上树 id（tree_lock_1.rule_lock），根取主树的根。
+        // 这样规则树静态检查能看到每一棵树的连线
         List<Map<String, Object>> nodes = new ArrayList<>();
-        int lockThreshold = 0;
-        for (Map<String, Object> n : base.config().queryForList("select rule_key, rule_value from rule_tree_node where tree_id = ? order by id", treeId)) {
-            String k = (String) n.get("rule_key");
-            nodes.add(Map.of("id", k, "type", k.toUpperCase()));
-            if ("rule_lock".equals(k) && n.get("rule_value") != null) lockThreshold = Integer.parseInt((String) n.get("rule_value"));
-        }
         List<Map<String, Object>> edges = new ArrayList<>();
-        for (Map<String, Object> l : base.config().queryForList(
-                "select rule_node_from, rule_node_to, rule_limit_value from rule_tree_node_line where tree_id = ? order by id", treeId)) {
-            edges.add(Map.of("from", l.get("rule_node_from"), "to", l.get("rule_node_to"), "when", l.get("rule_limit_value")));
+        int lockThreshold = 0;
+        for (String treeId : trees) {
+            for (Map<String, Object> n : base.config().queryForList("select rule_key, rule_value from rule_tree_node where tree_id = ? order by id", treeId)) {
+                String k = (String) n.get("rule_key");
+                nodes.add(Map.of("id", nodeId(treeId, k), "type", k.toUpperCase()));
+                // 次数锁门槛：取第一棵带次数锁的树
+                if (lockThreshold == 0 && "rule_lock".equals(k) && n.get("rule_value") != null) lockThreshold = Integer.parseInt((String) n.get("rule_value"));
+            }
+            for (Map<String, Object> l : base.config().queryForList(
+                    "select rule_node_from, rule_node_to, rule_limit_value from rule_tree_node_line where tree_id = ? order by id", treeId)) {
+                edges.add(Map.of("from", nodeId(treeId, (String) l.get("rule_node_from")), "to", nodeId(treeId, (String) l.get("rule_node_to")), "when", l.get("rule_limit_value")));
+            }
         }
-        String root = nodes.isEmpty() ? "rule_luck_award" : (String) nodes.get(0).get("id");
+        String root = "rule_luck_award";
+        if (mainTree != null) {
+            List<String> r = base.config().queryForList("select tree_node_rule_key from rule_tree where tree_id = ?", String.class, mainTree);
+            if (!r.isEmpty()) root = nodeId(mainTree, r.get(0));
+        }
         List<Map<String, Object>> changes = new ArrayList<>();
         for (Map<String, Object> c : own.jdbc().queryForList(
                 "select change_id, change_time, summary from agent_config_change where activity_id = ? order by change_time", Long.parseLong(activityId))) {
@@ -463,6 +563,7 @@ public class ReadService {
 
     // 同时段同阶段聚合：遍历全部分库分表（按活动查必须跨分片）
     public Map<String, Object> stageStats(String activityId, String stage, String from, String to) {
+        if (indexer.enabled() && Set.of("S3", "S4", "S5").contains(stage)) return decisionStageStats(activityId, stage, from, to);
         long aid = Long.parseLong(activityId);
         LocalDateTime f = base.local(from);
         LocalDateTime t = base.local(to);
@@ -506,7 +607,41 @@ public class ReadService {
             case "S6" -> "有中奖记录但没有发奖任务的用户";
             case "S7" -> "中奖超过 " + props.awardTaskTimeoutMin() + " 分钟仍未到账（中奖记录仍为 create）的用户";
             case "S1" -> "底座在同一事务里扣次数和写抽奖单，不会出现扣了次数没订单；固定为 0";
-            default -> "该阶段在真实底座上没有逐用户的异常口径（S3/S4 无决策日志，S5 按奖品看库存，S8 与 S7 同事务）；固定为 0";
+            default -> "该阶段在真实底座上没有逐用户的异常口径（S3/S4/S5 需要开启底座日志索引 BASE_LOG_PATH，S8 与 S7 同事务）；固定为 0";
+        };
+        return ordered("dataAsOf", now(), "stage", stage, "totalUsers", total.size(), "anomalousUsers", bad.size(), "anomalyDefinition", definition);
+    }
+
+    // S3 / S4 / S5 的同时段聚合：基于底座日志解析出的抽奖决策
+    private Map<String, Object> decisionStageStats(String activityId, String stage, String from, String to) {
+        long aid = Long.parseLong(activityId);
+        Activity act = activity(activityId);
+        // 候选奖品的数据库剩余库存：库存检查失败时数据库里还有货，说明 Redis 和数据库对不上
+        Map<Integer, Integer> dbSurplus = new HashMap<>();
+        base.config().query("select award_id, award_count_surplus from strategy_award where strategy_id = ?",
+                rs -> {
+                    dbSurplus.put(rs.getInt(1), rs.getInt(2));
+                },
+                act.strategyId());
+        Set<String> total = new HashSet<>();
+        Set<String> bad = new HashSet<>();
+        for (Map<String, Object> r : own.jdbc().queryForList(
+                "select * from agent_draw_decision where activity_id = ? and draw_time >= ? and draw_time < ?", aid, base.local(from), base.local(to))) {
+            DrawLogParser.Decision d = toDecision(r);
+            if ("S3".equals(stage)) {
+                total.add(d.userId());
+                if (d.takeover() && !d.path().isEmpty()) bad.add(d.userId());
+                continue;
+            }
+            if (d.takeover()) continue;
+            total.add(d.userId());
+            if ("S4".equals(stage) && d.fallback() && d.fallbackReason() == null) bad.add(d.userId());
+            if ("S5".equals(stage) && d.stockFailed() && dbSurplus.getOrDefault(d.candidateAwardId(), 0) > 0) bad.add(d.userId());
+        }
+        String definition = switch (stage) {
+            case "S3" -> "被责任链接管却仍进入规则树的用户（底座日志）";
+            case "S4" -> "走了兜底奖品、但既不是次数锁拦截也不是库存不足的用户（底座日志）";
+            default -> "库存检查失败走兜底、而数据库里该奖品仍有剩余库存的用户（底座日志 + 配置库）";
         };
         return ordered("dataAsOf", now(), "stage", stage, "totalUsers", total.size(), "anomalousUsers", bad.size(), "anomalyDefinition", definition);
     }

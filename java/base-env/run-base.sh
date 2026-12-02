@@ -3,6 +3,7 @@
 # 底座 main 没把命令行参数传给 Spring，所以用 JVM 系统属性覆盖它 application-dev.yml 里写死的地址
 # 用法：BIG_MARKET_HOME=~/Downloads/business-base/big-market java/base-env/run-base.sh
 #   先在底座仓库里 mvn -q package -DskipTests 打出 big-market-app/target/big-market-app.jar（需要 JDK 17+）
+# 底座的应用日志写在当前目录的 ./data/log/log_info.log；agent-adapter 的 BASE_LOG_PATH 指向它（F2 / F4 和 S3/S4 的真实决策要用）
 set -euo pipefail
 HOME_DIR="${BIG_MARKET_HOME:?请设置 BIG_MARKET_HOME 为底座仓库路径}"
 JAR="${BIG_MARKET_JAR:-$HOME_DIR/big-market-app/target/big-market-app.jar}"
