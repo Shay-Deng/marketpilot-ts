@@ -34,7 +34,7 @@ describe("模型网关", () => {
     expect(sent["tool_choice"]).toEqual({ type: "function", function: { name: "pick" } });
   });
 
-  it("参数不符合 schema → BAD_OUTPUT，不切备用", async () => {
+  it("参数不符合 schema → 同一模型重试一次仍不对 → BAD_OUTPUT，不切备用", async () => {
     let calls = 0;
     const gw = new OpenAiCompatibleGateway({
       primary: ep("m"),
@@ -45,7 +45,7 @@ describe("模型网关", () => {
       },
     });
     await expect(gw.call({ purpose: "t", messages: [], fn })).rejects.toMatchObject({ kind: "BAD_OUTPUT" });
-    expect(calls).toBe(1);
+    expect(calls).toBe(2);
   });
 
   it("主模型 5xx → 切备用模型", async () => {
@@ -62,6 +62,44 @@ describe("模型网关", () => {
     const gw = new OpenAiCompatibleGateway({ primary: ep("m"), fetchImpl: async () => reply({ choices: [{ message: { content: '好的：\n```json\n{"choice":"a"}\n```' } }] }) });
     expect((await gw.call({ purpose: "t", messages: [], fn })).args).toEqual({ choice: "a" });
     expect(() => parseJsonLoose("没有")).toThrow(ModelError);
+  });
+
+  it("函数参数里拼了多个 JSON 对象（真实模型偶发）：取能解析的最长那个", async () => {
+    const gw = new OpenAiCompatibleGateway({ primary: ep("m"), fetchImpl: async () => reply(toolCall('{}{"choice":"a"}')) });
+    expect((await gw.call({ purpose: "t", messages: [], fn })).args).toEqual({ choice: "a" });
+    expect(parseJsonLoose('{"choice":"a"}\n{"choice":"a"} 多余的话')).toEqual({ choice: "a" });
+    expect(parseJsonLoose('{"s":"含有 } 和 { 的字符串","n":{"x":1}}')).toEqual({ s: "含有 } 和 { 的字符串", n: { x: 1 } });
+    // qwen-flash 实测：先吐一个空对象，后面的字段没有左括号
+    expect(parseJsonLoose('{},  "choice": "a",  "why": "x"')).toEqual({ choice: "a", why: "x" });
+    expect(parseJsonLoose('{},  "choice": "a"}')).toEqual({ choice: "a" });
+  });
+
+  it("参数无法解析时错误信息带上原文片段，便于排查", async () => {
+    const gw = new OpenAiCompatibleGateway({ primary: ep("m"), fetchImpl: async () => reply(toolCall('{"choice": oops')) });
+    await expect(gw.call({ purpose: "t", messages: [], fn })).rejects.toThrow(/oops/);
+  });
+
+  it("输出格式不对时同一个模型重试一次；两次都不对才报 BAD_OUTPUT", async () => {
+    let n = 0;
+    const flaky = new OpenAiCompatibleGateway({ primary: ep("m"), fetchImpl: async () => reply(toolCall(n++ === 0 ? '{"choice":"z"}' : '{"choice":"a"}')) });
+    expect((await flaky.call({ purpose: "t", messages: [], fn })).args).toEqual({ choice: "a" });
+    expect(n).toBe(2);
+    let m = 0;
+    const broken = new OpenAiCompatibleGateway({
+      primary: ep("m"),
+      fetchImpl: async () => {
+        m++;
+        return reply(toolCall('{"choice":"z"}'));
+      },
+    });
+    await expect(broken.call({ purpose: "t", messages: [], fn })).rejects.toMatchObject({ kind: "BAD_OUTPUT" });
+    await expect(broken.call({ purpose: "t", messages: [], fn })).rejects.toThrow(/原文：\{"choice":"z"\}/);
+    expect(m).toBe(4);
+  });
+
+  it("参数被多包了一层（{函数名: {...}}）时拆开再校验", async () => {
+    const gw = new OpenAiCompatibleGateway({ primary: ep("m"), fetchImpl: async () => reply(toolCall('{"pick":{"choice":"b"}}')) });
+    expect((await gw.call({ purpose: "t", messages: [], fn })).args).toEqual({ choice: "b" });
   });
 
   it("预算守卫拒绝时不发请求", async () => {

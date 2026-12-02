@@ -70,14 +70,56 @@ export function endpointsFromEnv(env: Record<string, string | undefined>): { pri
   return { primary, fallback: pick("FALLBACK_") };
 }
 
-// 从模型的文本回复里抠出 JSON（有的兼容接口不支持指定函数，只能退回文本）
+// 从模型的文本回复里抠出 JSON（有的兼容接口不支持指定函数，只能退回文本）。
+// 真实模型偶尔会把几个对象拼在一起（"{}{...}"）或者在后面多带话：按括号配对切出顶层对象，取能解析的最长那个
 export function parseJsonLoose(text: string): unknown {
   const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
   const body = (fenced?.[1] ?? text).trim();
-  const start = body.indexOf("{");
-  const end = body.lastIndexOf("}");
-  if (start < 0 || end <= start) throw new ModelError("BAD_OUTPUT", "模型回复里没有 JSON");
-  return JSON.parse(body.slice(start, end + 1));
+  let best: { len: number; value: unknown } | null = null;
+  const chunks = topLevelObjects(body);
+  // qwen-flash 实测会输出 {},  "k": v, ...：先吐一个空对象，后面的字段没有左括号。把开头的空对象换成左括号再试
+  const glued = /^\{\s*\}\s*,\s*(".*)$/s.exec(body);
+  if (glued) {
+    const rest = glued[1]!.trim();
+    chunks.push(`{${rest}${rest.endsWith("}") ? "" : "}"}`);
+  }
+  for (const chunk of chunks) {
+    try {
+      const value: unknown = JSON.parse(chunk);
+      if (!best || chunk.length > best.len) best = { len: chunk.length, value };
+    } catch {
+      // 切出来的这段不是合法 JSON，看下一段
+    }
+  }
+  if (!best) throw new ModelError("BAD_OUTPUT", `模型回复里没有可解析的 JSON：${body.slice(0, 200)}`);
+  return best.value;
+}
+
+// 顶层 {...} 片段（跳过字符串里的括号）
+function topLevelObjects(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (c === "\\") escaped = true;
+      else if (c === '"') inString = false;
+      continue;
+    }
+    if (c === '"') inString = true;
+    else if (c === "{") {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (c === "}" && depth > 0) {
+      depth--;
+      if (depth === 0) out.push(text.slice(start, i + 1));
+    }
+  }
+  return out;
 }
 
 interface ChatCompletion {
@@ -107,7 +149,13 @@ export class OpenAiCompatibleGateway implements ModelGateway {
     const denied = this.o.budgetGuard?.();
     if (denied) throw new ModelError("BUDGET", denied);
     try {
-      return await this.callOne(this.o.primary, req, false);
+      try {
+        return await this.callOne(this.o.primary, req, false);
+      } catch (err) {
+        // 输出格式不对（参数不是 JSON、不符合 schema）：采样有随机性，同一个模型再试一次
+        if (!(err instanceof ModelError) || err.kind !== "BAD_OUTPUT" || req.signal?.aborted) throw err;
+        return await this.callOne(this.o.primary, req, false);
+      }
     } catch (err) {
       // 只有传输类错误（超时、5xx、限流）才切备用模型；输出格式错误换模型也大概率一样
       if (!this.o.fallback || !(err instanceof ModelError) || err.kind !== "TRANSPORT" || req.signal?.aborted) throw err;
@@ -147,12 +195,24 @@ export class OpenAiCompatibleGateway implements ModelGateway {
     const rawArgs = msg?.tool_calls?.[0]?.function?.arguments;
     let parsed: unknown;
     try {
-      parsed = rawArgs ? JSON.parse(rawArgs) : parseJsonLoose(msg?.content ?? "");
+      parsed = parseJsonLoose(rawArgs ?? msg?.content ?? "");
     } catch (err) {
-      throw new ModelError("BAD_OUTPUT", `模型返回的参数不是合法 JSON：${err instanceof Error ? err.message : String(err)}`);
+      const raw = (rawArgs ?? msg?.content ?? "").slice(0, 200);
+      throw new ModelError("BAD_OUTPUT", `模型返回的参数不是合法 JSON：${err instanceof Error ? err.message : String(err)}；原文：${raw}`);
     }
-    const checked = req.fn.schema.safeParse(parsed);
-    if (!checked.success) throw new ModelError("BAD_OUTPUT", `模型返回的参数不符合 ${req.fn.name} 的 schema：${z.prettifyError(checked.error)}`);
+    let checked = req.fn.schema.safeParse(parsed);
+    // 有的模型会把参数再包一层（{函数名: {...}} 或 {arguments: {...}}）：只有一个键且值是对象时拆开再试
+    if (!checked.success && parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const vals = Object.values(parsed as Record<string, unknown>);
+      if (vals.length === 1 && vals[0] && typeof vals[0] === "object") {
+        const inner = req.fn.schema.safeParse(vals[0]);
+        if (inner.success) checked = inner;
+      }
+    }
+    if (!checked.success) {
+      const raw = (rawArgs ?? msg?.content ?? "").slice(0, 200);
+      throw new ModelError("BAD_OUTPUT", `模型返回的参数不符合 ${req.fn.name} 的 schema：${z.prettifyError(checked.error)}；原文：${raw}`);
+    }
     const usage = { promptTokens: data.usage?.prompt_tokens ?? 0, completionTokens: data.usage?.completion_tokens ?? 0 };
     this.o.onUsage?.({ ...usage, model: ep.model, purpose: req.purpose });
     return { args: checked.data, model: data.model ?? ep.model, usage, fallback };
