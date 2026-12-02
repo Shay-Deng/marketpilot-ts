@@ -1,0 +1,81 @@
+# MarketPilot · 进度
+
+> 每个里程碑结束时更新。三栏：已完成 / 偏离设计（附原因）/ 已自行决定（附理由）。
+> 2026-12-02 起按用户要求全自动推进：不再每个里程碑停下等审阅，待决定项由 Claude 按推荐方案拍板并记录在这里；目标是尽快做出可演示、可上线的版本。
+> 设计依据：`docs/design.md`；计划：`docs/plan.md`。
+
+---
+
+## M0 仓库骨架与 CI（2026-12-02，已验收）
+
+对应章节：§实现蓝图/仓库结构、§总体架构（依赖方向）、§技术选型；plan.md M0、§3 #24。
+
+### 已完成
+
+- **workspace**：`pnpm-workspace.yaml`（`apps/*`、`packages/*`、`packages/agents/*`、`tools/*`）；根 `package.json`（`engines.node >=22 <23`，`packageManager: pnpm@12.25.1`）；`.nvmrc` = 22
+- **TypeScript**：`tsconfig.base.json`，`strict`、`noUncheckedIndexedAccess`、ESM、`module/moduleResolution: NodeNext`；各包 `tsconfig.json` 继承它，`typecheck` 脚本是 `tsc -p tsconfig.json`（noEmit）
+- **12 个空壳包**，每个都有 `src/index.ts` 和一个 vitest 冒烟测试，脚本统一为 `lint / typecheck / test`：
+
+  | 目录 | 包名 |
+  |---|---|
+  | `apps/gateway`、`apps/worker`、`apps/web` | `@marketpilot/gateway`、`worker`、`web` |
+  | `packages/contracts`、`harness`、`operators` | `@marketpilot/contracts`、`harness`、`operators` |
+  | `packages/adapter-fake`、`adapter-big-market` | `@marketpilot/adapter-fake`、`adapter-big-market` |
+  | `packages/eval` | `@marketpilot/eval` |
+  | `packages/agents/rca` | `@marketpilot/agents-rca`（已声明依赖 contracts / harness / operators） |
+  | `tools/simulator`、`tools/loadtest` | `@marketpilot/simulator`、`loadtest` |
+
+- **ESLint 边界规则**（`eslint.config.js`，flat config，全仓一份）
+  - 静态 import：内置 `no-restricted-imports`（按 plan §3 #24），以白名单形式配置
+    - `packages/agents/**` → 只允许 `@marketpilot/{contracts,harness,operators}`
+    - `packages/contracts/**` → 不允许任何 `@marketpilot/*`
+    - `packages/operators/**` → 只允许 `@marketpilot/contracts`
+  - 本地规则 `marketpilot/no-import-outside-package`（写在 config 文件里，无第三方依赖），补内置规则覆盖不到的两种情况：
+    - 相对路径穿出本包（例如 `../../../adapter-fake/src`），对所有包生效
+    - 动态 `import()` / `require()` 引入白名单外的内部包
+  - `import type` 同样会被拦
+- **agents 依赖图检查**（`scripts/check-agent-deps.mjs`，plan §3 #24 的"pnpm why 检查"）：agents 包的直接依赖只能是白名单；沿 workspace 依赖图传递也不能到达任何 `adapter-*` 或 `apps`。挂在 `pnpm lint` 里
+- **边界自测**（`pnpm lint:boundary-selftest`，`scripts/boundary-selftest.mjs`）：往 `packages/agents/rca/src/` 临时写 6 个文件逐个跑 eslint，结束后删除
+  - 5 个违规用例必须以非 0 退出且命中对应规则：静态 import adapter-fake、type import adapter-big-market、动态 import adapter-fake、相对路径穿出本包、import apps/worker
+  - 1 个对照用例（import contracts）必须通过，防止规则"全拦"也被误判为正常
+  - eslint 退出码为 2（配置或运行出错）时判失败，不当作"lint 失败"
+- **CI**（`.github/workflows/ci.yml`）：Node 版本取自 `.nvmrc`，pnpm 版本取自 `packageManager`；`pnpm install --frozen-lockfile` → Lint（`pnpm lint` + 边界自测）→ Typecheck → Test。Action 版本按 GitHub 当前 release：checkout@v7、setup-node@v7、pnpm/action-setup@v6
+- **本地依赖**（`docker-compose.dev.yml`）：`pgvector/pgvector:pg16`（pgvector 0.8.7）、`redis:7`，端口只绑 `127.0.0.1`，带 healthcheck 和数据卷
+- **`.env.example`**：`MODEL_*`、`FALLBACK_MODEL_*`、`POSTGRES_*`、`DATABASE_URL`、`REDIS_PORT`、`REDIS_URL`，以及可选的 `LANGFUSE_*`（注释状态）。`.gitignore` 原本已包含 `.env`、`.env.*`，并放行 `.env.example`
+
+**本地已验证**（Node 22.23.5、pnpm 12.25.1、Docker 29.8.2）：
+
+- `pnpm install --frozen-lockfile && pnpm -r test` → 12 个包各 1 个测试，全部通过
+- `pnpm lint`、`pnpm -r lint`、`pnpm -r typecheck` → 通过
+- `pnpm lint:boundary-selftest` → 6/6 符合预期
+- 手工反例：在 `packages/agents/rca/src/index.ts` 追加 `import "@marketpilot/adapter-fake"` → `pnpm lint` 和 `pnpm --filter @marketpilot/agents-rca lint` 都以 exit 1 失败；给 harness 加 adapter-fake 依赖 → 依赖图检查报出 `agents-rca → harness → adapter-fake`；`a[0]` 赋给 `number` → typecheck 报 TS2322（确认 `noUncheckedIndexedAccess` 生效）。反例均已还原
+- compose：`up -d --wait` 两个容器都 healthy；plan 里的验收命令 `exec postgres psql -U mp -c "CREATE EXTENSION IF NOT EXISTS vector;"` 成功
+- GitHub Actions：推送到远端后的运行结果见下方「已自行决定 #1」
+
+### 偏离设计 / 计划（附原因）
+
+1. **TypeScript 固定为 `~6.0.3`，不用最新的 7.0.2**：`typescript-eslint@8.74`（当前最新）的 peer 要求 `typescript >=4.8.4 <6.1.0`。等 typescript-eslint 支持 7.x 再升
+2. **根目录显式安装 `vite@^8.4.0`**：vitest 5 把 vite 改成了必需的 peer 依赖，不再自带。版本写 `^8.4.0` 而不是最新的 8.4.1，因为 8.4.1 是今天才发布的，pnpm 的 `minimumReleaseAge` 默认会拦它；我没有给它加豁免，保留这层供应链保护
+3. **边界规则比 plan 写的更严**
+   - plan：agents 禁止 `adapter-*`、`apps/*`；contracts / operators 禁止 harness 和 adapter
+   - 实际：改成白名单，与 CLAUDE.md 硬约束 2 的措辞（"只能依赖"）一致。额外拦住了 agents → eval / tools / 其他 agent，contracts → 任何内部包，operators → contracts 以外的内部包
+   - "相对路径穿出本包"对所有包生效，不只是 agents
+4. **"pnpm why 检查"用脚本实现**：直接读各包 `package.json` 构建 workspace 依赖图，而不是解析 `pnpm why` 的输出（输出格式随 pnpm 版本变化，不适合做门禁）。效果等价，并且能报出完整传递路径
+5. **tsconfig 额外开了几项**（plan 只要求 strict + noUncheckedIndexedAccess）：`exactOptionalPropertyTypes`、`noPropertyAccessFromIndexSignature`、`noImplicitOverride`、`verbatimModuleSyntax`、`erasableSyntaxOnly`（禁用 enum、参数属性等非擦除语法，保留以后用 Node 原生类型剥离运行的可能）。TS 6 默认 `types` 为空，所以显式写了 `"types": ["node"]`。如果 M1 里 `exactOptionalPropertyTypes` 和 zod 推断类型冲突严重，再关掉并记录
+6. **包导出直接指向源码**（`"exports": { ".": "./src/index.ts" }`），M0 不做构建。typecheck 和 vitest 都能正常解析；运行时怎么跑见「已自行决定 #3」
+7. **compose 里加了 `PGDATABASE`**：库名用 `marketpilot`，而 plan 的验收命令 `psql -U mp` 不带 `-d`，默认会连同名库 `mp` 而报错。设了 `PGDATABASE` 之后原命令不用改
+8. **`apps/web` 目前是纯 TS 空壳**，没装 Vite / React，到 M7 再加；`tools/loadtest` 同样是空壳，k6 脚本到 M8.5 再写
+9. **agents 包名为 `@marketpilot/agents-rca`**：设计没规定包名，按目录 `packages/agents/rca` 命名，之后的 risk、copilot 同理
+
+### 环境注意事项（不影响验收）
+
+- **本机默认 Node 是 v26**。命令要在 Node 22 下跑：`fnm use`（读 `.nvmrc`）。用 Node 26 跑 `pnpm i` 只会报 engines 警告，不会失败
+- **本机 Homebrew 的 Redis 8 占着 `127.0.0.1:6379`**（`brew services` 启动的）。compose 的端口映射虽然显示成功，但宿主机连 6379 实际打到的是 Homebrew 的 Redis，不是容器。到 M3 开始用 Redis 之前，二选一：
+  - 在 `.env` 里设 `REDIS_PORT=6380`、`REDIS_URL=redis://127.0.0.1:6380`（compose 会自动读 `.env`）
+  - 或 `brew services stop redis`
+
+### 已自行决定
+
+1. **git 仓库与远端**：GitHub 上已有私有仓库 `Shay-Deng/marketpilot-ts`，内容与本地文档逐字一致（只有一个导入文档的提交）。本地 `git init` 后直接接在 `origin/main` 上继续提交，不新建仓库；提交作者沿用该仓库已有的 GitHub noreply 身份（只写在本仓库的 `.git/config`）
+2. **dev compose 的默认口令**：保留 `mp_dev_only` 回落值，只用于本机开发且端口只绑 `127.0.0.1`。M8 的生产 compose 改成 `${POSTGRES_PASSWORD:?}`，没配就拒绝启动
+3. **运行时怎么跑 TS**：用 `tsx` 直接运行 TS 源码（`tsx src/main.ts`），不做构建步骤。理由：演示项目优先上线速度；内部包导出指向 `src/*.ts`、import 写 `.js` 后缀，tsx 都能正确解析，开发、测试和容器里是同一套代码路径。代价是启动时多一次即时编译（百毫秒级），对演示无影响
