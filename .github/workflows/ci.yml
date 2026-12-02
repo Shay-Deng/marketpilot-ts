@@ -44,3 +44,40 @@ jobs:
       # 测试默认用 Mock 模型，不需要任何密钥
       - name: Test
         run: pnpm -r test
+
+  # 接管集成测试（plan.md M5）：起一个 Postgres 16 + pgvector 服务
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: mp
+          POSTGRES_PASSWORD: mp_ci_only
+          POSTGRES_DB: marketpilot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mp -d marketpilot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://mp:mp_ci_only@127.0.0.1:5432/marketpilot
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Takeover test
+        run: pnpm test:takeover

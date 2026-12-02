@@ -178,3 +178,47 @@
 - **`fake_base` 只用一张表存整份数据集（JSONB）**，没有拆成十几张"大营销抽象层"表：数据集只有几百到几千行，读端口在内存里过滤；拆表只会增加迁移和查询代码，对演示和评测没有好处
 - **`PgFakeStore` 放在 simulator 而不是 adapter-fake**：CLI 的 `--save` 需要它，而 adapter-fake 依赖 simulator 的数据集类型，放 adapter-fake 会形成循环依赖
 - **本地 `.env` 里 Redis 用 6380**（`.env` 不提交）：本机 Homebrew 的 Redis 占着 6379
+
+---
+
+## M5 RCA 图、checkpoint、租约与 fence（2026-12-02，已完成）
+
+对应章节：§排查循环、§证据分级与输出契约、§终止条件、§取消、§断点恢复、§执行状态机、§安全（隔离抽取）、§分层上下文；plan.md M5、§3 #3 #4 #6 #7。
+
+### 已完成
+
+- `packages/agents/rca`：LangGraph 1.7.5 图 `extract → gatherBaseline → locateBreak → hypothesize ⇄ collect → report → validate`
+  - **extract**：隔离节点，没有工具，模型只能通过 `extract_ticket` 返回用户 id、活动 id 和一句话诉求；后续节点不再看工单原文。提交时带了 id 的以提交为准；排查时间窗 = `reportedAt` 往前 24 小时
+  - **gatherBaseline**：8 个阶段 + 装配状态共 9 个读工具并发，再按候选奖品查库存；每次调用都走 harness 的 8 步生命周期，`stepId = gatherBaseline:<方法名>`
+  - **locateBreak**：`findFirstBreak`，不调模型；故障断点 → L2 BREAK 证据，预期结果 → L3 EXPECTED_OUTCOME 证据，附时间线给模型看
+  - **hypothesize ⇄ collect**：模型用 `decide_next_step` 选取证点；排查对象（用户、活动）由代码强制成本次的值，时间窗和阶段缺省时补上；取证结果由算子派生 L3 STAGE_STATS（同时段同断点 ≥ 3 人）、L3 CONFIG_DEFECT（规则树静态检查）、L4 CHANGE（断点前的相关运维事件 / 配置变更）
+  - **终止条件**：8 轮决策、预算耗尽、第二次循环检测、连续 2 轮没有新证据、模型不可用、取消；除正常出报告外都由代码直接出 INCONCLUSIVE + unknowns
+  - **validate**：引用存在、等级一致、数字一致；ROOT_CAUSE_FOUND 必须和断点算子的阶段一致、引用 BREAK 证据、且有 L3 以上证据；NO_ISSUE 必须命中本体的预期结果（话术取本体）或全链路无断点且没有未检查阶段。不通过给模型一次重写机会，再不通过就 INCONCLUSIVE。置信度、处置动作（按故障码的规则表）、客服话术全部由代码给
+  - State reducer：`messages` 按 id 追加 / 删除，`constraints` 只增不减，`evidence` 按 evidenceId 合并，其余覆盖；预算和循环检测器每个节点从 State 恢复，保证 checkpoint 恢复后行为一致
+  - `MockModel`：按结构化状态视图出剧本，外加 `falsePositive`、`fabricateEvidence`、`repeatCollect`、`fail` 四种故意犯错模式
+- `packages/harness/src/model/gateway.ts`：OpenAI 兼容模型网关，强制函数调用 + zod 校验参数；传输类错误（超时、429、5xx）切 `FALLBACK_` 备用模型；不支持指定函数的接口退回从文本解析 JSON；预算守卫（M8 接每日预算）
+- `apps/worker`
+  - 迁移：`agent_run`（含 `lease_owner / lease_until / fence / event_seq`）、`run_event`、`evidence`、`tool_invocation`（`executions` 记录真正执行次数）、`result_blob`、`audit_log`，另加 `model_usage`、`eval_report`；advisory lock 防并发迁移
+  - `lease.ts`：抢租约时 fence + 1；每 10 秒续租，续租 0 行（被接管或已取消）立即 abort
+  - `fenced-checkpointer.ts`：`FencedPool` 把 PostgresSaver 的每次写包进 `BEGIN → SELECT … FOR SHARE 校验 fence → 原 SQL → COMMIT`；`connect()` 返回的 client 在 `BEGIN` 后自动插入校验。已确认 checkpoint-postgres 1.1.4 的 `put / putWrites` 与 plan §3 #3 里查的 1.2.0 写法一致
+  - `executor.ts`：抢租约 → fence 保护的 checkpointer 跑图（有 checkpoint 就续跑）→ 受 fence 保护地收尾；出错时前两次让出租约等 reaper 重新入队，第三次标 FAILED
+  - 事件：`run_event.seq` 在 `agent_run.event_seq` 上原子递增，落库后 `pg_notify('run_event')`，M7 的 SSE 订阅它
+- CI 增加 `integration` job（Postgres 服务）跑接管测试
+
+### 验收（Claude 自测结果）
+
+- `pnpm --filter @marketpilot/agents-rca test` → 10 个用例通过：F1 = ROOT_CAUSE_FOUND · S7 · AWARD_TASK_STUCK，置信度 high（引用了 L4）；F3 = NO_ISSUE + 本体话术；编造证据、误判预期结果、重复取证、模型不可用、工单没有 id 都输出 INCONCLUSIVE；模型换用户 id 被强制改回；MemorySaver 上中途打断后续跑，读工具不重复调用
+- `pnpm test:takeover`（需要 dev compose）→ 2 个用例通过：A 被 SIGKILL，B 等 3 秒租约过期后接手，fence 1→2，DONE；`tool_invocation.executions` 全为 1；extract / gatherBaseline / locateBreak 的 `step.started` 各只有一次；A 用旧 fence 写 checkpoint 抛 `FencedError`
+
+### 偏离设计（附原因）
+
+- **State 字段叫 `finalReport` 而不是 `report`**：LangGraph 不允许节点名和 State 字段同名，节点名按计划保留 `report`
+- **EXPECTED_OUTCOME 定为 L3**：它是"本体规则 + 对应业务记录"两个来源吻合的结论，按设计的 L3 定义（多源关联）；定成 L2 的话 NO_ISSUE 的置信度永远是 low
+- **CONFIG_DEFECT 不再要求"同时段同断点 ≥ N 人"**（plan §3 #6 推荐里有）：规则树缺陷是静态配置事实，和受影响人数无关；人数照样可以由 STAGE_STATS 另行给出
+- **模型调用没有按 stepId 缓存**（plan §3 #4 说"可以"）：被打断时只会重跑当前节点的一次模型调用，演示阶段的成本可以接受
+- **db 层（迁移、run / event 仓库、证据库 PG 实现）放在 `apps/worker`，gateway 依赖 worker 包复用**：不新增包，避免两份迁移
+
+### 已自行决定
+
+- 每轮模型调用都是"渲染好的分层上下文 + 强制调用一个函数"的单轮请求，不维护多轮对话历史：上下文由 State 重建，checkpoint 恢复后天然一致，也不依赖各家兼容接口对多轮 tool 消息的支持差异
+- RCA 单测不依赖 adapter-fake（边界规则禁止），用桩读端口；F1–F8 端到端放到 M6 的评测里跑

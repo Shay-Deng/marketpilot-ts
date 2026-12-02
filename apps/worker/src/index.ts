@@ -1,2 +1,7 @@
-// M0 空壳：只导出包名，供冒烟测试确认包能被加载
-export const PACKAGE_NAME = "@marketpilot/worker";
+// @marketpilot/worker：从队列领取 run，持租约执行 RCA 图；db 层也供 gateway 复用
+export * from "./db/migrate.js";
+export * from "./db/runs.js";
+export * from "./db/stores.js";
+export * from "./lease.js";
+export * from "./fenced-checkpointer.js";
+export * from "./executor.js";

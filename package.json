@@ -11,7 +11,8 @@
     "lint:boundary-selftest": "node scripts/boundary-selftest.mjs",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
-    "sim": "tsx tools/simulator/src/cli.ts"
+    "sim": "tsx tools/simulator/src/cli.ts",
+    "test:takeover": "pnpm --filter @marketpilot/worker test:takeover"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -231,7 +231,29 @@ importers:
       '@langchain/langgraph-checkpoint-postgres':
         specifier: 1.1.4
         version: 1.1.4(@langchain/core@1.5.1)(@langchain/langgraph-checkpoint@1.2.3(@langchain/core@1.5.1))
+      '@marketpilot/adapter-fake':
+        specifier: workspace:*
+        version: link:../../packages/adapter-fake
+      '@marketpilot/agents-rca':
+        specifier: workspace:*
+        version: link:../../packages/agents/rca
+      '@marketpilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@marketpilot/harness':
+        specifier: workspace:*
+        version: link:../../packages/harness
+      '@marketpilot/operators':
+        specifier: workspace:*
+        version: link:../../packages/operators
+      '@marketpilot/simulator':
+        specifier: workspace:*
+        version: link:../../tools/simulator
       pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+    devDependencies:
+      '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
 
