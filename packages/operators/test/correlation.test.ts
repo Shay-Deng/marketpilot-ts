@@ -29,6 +29,43 @@ describe("规则树静态检查（等同 V4：库存扣减成功不能连到兜�
     ]);
   });
 
+  it("次数锁节点 ALLOW（已解锁）直接连到兜底 → 缺陷：解锁的用户永远拿不到奖品", () => {
+    const bad = {
+      ...goodTree,
+      edges: [
+        { from: "lock", to: "luck", when: "ALLOW" as const },
+        { from: "lock", to: "luck", when: "TAKE_OVER" as const },
+        { from: "stock", to: "luck", when: "ALLOW" as const },
+      ],
+    };
+    expect(checkRuleTree(bad)).toEqual([
+      { code: "LOCK_PASS_TO_FALLBACK", from: "lock", to: "luck", message: expect.stringContaining("兜底") },
+    ]);
+  });
+
+  it("多棵树合并成一张图时每棵树的连线都检查", () => {
+    const merged: ActivityConfigResult["ruleTree"] = {
+      root: "t1.stock",
+      nodes: [
+        { id: "t1.stock", type: "RULE_STOCK" },
+        { id: "t1.luck", type: "RULE_LUCK_AWARD" },
+        { id: "t2.lock", type: "RULE_LOCK" },
+        { id: "t2.stock", type: "RULE_STOCK" },
+        { id: "t2.luck", type: "RULE_LUCK_AWARD" },
+      ],
+      edges: [
+        { from: "t1.stock", to: "t1.luck", when: "ALLOW" },
+        { from: "t1.stock", to: "t1.luck", when: "TAKE_OVER" },
+        { from: "t2.lock", to: "t2.luck", when: "ALLOW" },
+        { from: "t2.stock", to: "t2.luck", when: "ALLOW" },
+      ],
+    };
+    expect(checkRuleTree(merged).map((d) => `${d.code}:${d.from}`)).toEqual([
+      "STOCK_SUCCESS_TO_FALLBACK:t1.stock",
+      "LOCK_PASS_TO_FALLBACK:t2.lock",
+    ]);
+  });
+
   it("连线指向不存在的节点 → 缺陷", () => {
     const bad = { ...goodTree, edges: [{ from: "lock", to: "ghost", when: "ALLOW" as const }] };
     expect(checkRuleTree(bad).map((d) => d.code)).toEqual(["DANGLING_EDGE"]);

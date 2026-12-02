@@ -3,13 +3,13 @@ import type { ActivityConfigResult, OpsEvent, OpsEventType, StageStatsResult } f
 // 多源关联算子（plan.md §3 #6 #10）：产出 L3 / L4 证据的判定依据，全部是代码规则
 
 export interface RuleTreeDefect {
-  code: "MISSING_ROOT" | "DANGLING_EDGE" | "STOCK_SUCCESS_TO_FALLBACK";
+  code: "MISSING_ROOT" | "DANGLING_EDGE" | "STOCK_SUCCESS_TO_FALLBACK" | "LOCK_PASS_TO_FALLBACK";
   from?: string;
   to?: string;
   message: string;
 }
 
-// 规则树静态检查（等同配置校验 V4：库存扣减成功不能连到兜底）
+// 规则树静态检查（等同配置校验 V4：库存扣减成功不能连到兜底；次数锁放行后也不能直接连到兜底）
 export function checkRuleTree(tree: ActivityConfigResult["ruleTree"]): RuleTreeDefect[] {
   const nodes = new Map(tree.nodes.map((n) => [n.id, n.type]));
   if (!nodes.has(tree.root)) return [{ code: "MISSING_ROOT", message: `根节点 ${tree.root} 不存在` }];
@@ -29,6 +29,15 @@ export function checkRuleTree(tree: ActivityConfigResult["ruleTree"]): RuleTreeD
         from: e.from,
         to: e.to,
         message: `库存节点 ${e.from} 扣减成功后连到了兜底节点 ${e.to}`,
+      });
+    }
+    // 次数锁 ALLOW 表示用户已解锁，应去扣库存；直接连到兜底，解锁的用户永远拿不到这个奖品
+    if (fromType === "RULE_LOCK" && e.when === "ALLOW" && toType === "RULE_LUCK_AWARD") {
+      defects.push({
+        code: "LOCK_PASS_TO_FALLBACK",
+        from: e.from,
+        to: e.to,
+        message: `次数锁节点 ${e.from} 放行（已解锁）后直接连到了兜底节点 ${e.to}，没有经过库存节点`,
       });
     }
   }
