@@ -153,6 +153,11 @@ export default defineConfig(
     rules: {
       // 所有包都不允许用相对路径穿出本包
       "marketpilot/no-import-outside-package": "error",
+      // 下划线开头的变量表示刻意不用（例如解构时丢弃字段）
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        { argsIgnorePattern: "^_", varsIgnorePattern: "^_", destructuredArrayIgnorePattern: "^_" },
+      ],
     },
   },
   // 依赖方向边界：静态 import 用内置 no-restricted-imports，动态引入用本地规则

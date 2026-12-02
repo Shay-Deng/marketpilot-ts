@@ -79,3 +79,27 @@
 1. **git 仓库与远端**：GitHub 上已有私有仓库 `Shay-Deng/marketpilot-ts`，内容与本地文档逐字一致（只有一个导入文档的提交）。本地 `git init` 后直接接在 `origin/main` 上继续提交，不新建仓库；提交作者沿用该仓库已有的 GitHub noreply 身份（只写在本仓库的 `.git/config`）
 2. **dev compose 的默认口令**：保留 `mp_dev_only` 回落值，只用于本机开发且端口只绑 `127.0.0.1`。M8 的生产 compose 改成 `${POSTGRES_PASSWORD:?}`，没配就拒绝启动
 3. **运行时怎么跑 TS**：用 `tsx` 直接运行 TS 源码（`tsx src/main.ts`），不做构建步骤。理由：演示项目优先上线速度；内部包导出指向 `src/*.ts`、import 写 `.js` 后缀，tsx 都能正确解析，开发、测试和容器里是同一套代码路径。代价是启动时多一次即时编译（百毫秒级），对演示无影响
+
+---
+
+## M1 contracts（2026-12-02，已完成）
+
+对应章节：§底座接入（读写分离、命令信封）、§链路本体、§证据分级与输出契约、§SSE 事件类型、§执行状态机、§错误当作结果。
+
+### 已完成
+
+- `packages/contracts/src/`：`common`（UTC 时间、TimeWindow）、`stage`（S1–S8 及中文名）、`read-port`、`command`、`evidence`、`rca-report`、`tool-result`、`run`、`events`，全部用 zod 4 定义并导出 `z.infer` 类型
+- **读端口 14 个方法**：S1–S8 各一个取证方法，加上 plan §3 #9 的 6 个补充方法（配置、装配状态、风险名单、待发放、阶段聚合、运维事件）。每个出参都带 `dataAsOf`；`READ_PORT_SCHEMAS` 表登记每个方法的入参、出参 schema 和所属阶段，harness 按它注册 `name@v1` 工具
+- 记录形状为 M2 的不变量服务：
+  - S1 扣减记录带 `orderId`（可为 null）
+  - S4 带 `fallbackReason`（`QUOTA_LOCK` / `STOCK_EMPTY` / null）
+  - S5 带 `initialStock`、`redisRemaining`（null 表示 key 不存在，即未装配）、`deductLogCount`、`lastDeductAt`、库存位锁（`orderId` 可为 null），覆盖 plan §3 #5 新增的两条不变量
+- `RcaReport`：verdict 只能是 `ROOT_CAUSE_FOUND / INCONCLUSIVE / NO_ISSUE`；`ROOT_CAUSE_FOUND` 必须带 rootCause；evidenceId 必须是 `ev_xxx` 格式；多一个可选的 `explanation`，放 NO_ISSUE 的客服话术
+- `ToolErrorCode`：设计的 5 个码之外，加上 Harness 生命周期里的拦截结果（预算、循环、前置条件、待审批、expect 不满足、取消），同样作为结果返回而不是抛异常
+- `RunStatus` 增加 `QUEUED`（plan §3 #13）；`SubmitRunRequest` 带幂等键，可选带 `datasetId`（plan §3 #18）
+- SSE 事件：10 种业务事件的判别联合，都带 `runId / seq / at`
+- 测试：23 个 schema 各有合法 / 非法样例；`RcaReport` 覆盖 verdict 非法、缺 evidenceId、evidenceId 格式错、缺 rootCause；共 54 个用例
+
+### 偏离设计（附原因）
+
+- **ESLint 放行下划线开头的未使用变量**：测试里用 `const { rootCause: _omit, ...rest }` 丢弃字段，这是常见写法

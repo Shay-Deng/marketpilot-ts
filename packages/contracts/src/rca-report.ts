@@ -1,0 +1,46 @@
+import { z } from "zod";
+import { EvidenceId, EvidenceLevel } from "./evidence.js";
+import { StageId } from "./stage.js";
+
+// RCA 输出契约（design.md §证据分级与输出契约；plan.md §3 #1 verdict 用 ROOT_CAUSE_FOUND）
+export const VERDICTS = ["ROOT_CAUSE_FOUND", "INCONCLUSIVE", "NO_ISSUE"] as const;
+export const Verdict = z.enum(VERDICTS);
+export type Verdict = z.infer<typeof Verdict>;
+
+export const Confidence = z.enum(["high", "medium", "low"]);
+export type Confidence = z.infer<typeof Confidence>;
+
+export const ReportEvidence = z.object({
+  evidenceId: EvidenceId,
+  level: EvidenceLevel,
+  summary: z.string().min(1),
+});
+export type ReportEvidence = z.infer<typeof ReportEvidence>;
+
+export const RcaAction = z.object({
+  type: z.string().min(1),
+  risk: z.enum(["low", "high"]),
+  needsApproval: z.boolean(),
+  description: z.string().optional(),
+});
+export type RcaAction = z.infer<typeof RcaAction>;
+
+export const RcaReport = z
+  .object({
+    verdict: Verdict,
+    rootCause: z
+      .object({ stage: StageId, code: z.string().min(1), summary: z.string().min(1) })
+      .optional(),
+    evidence: z.array(ReportEvidence),
+    // 由证据等级算出来，模型填的值会被代码覆盖
+    confidence: Confidence,
+    actions: z.array(RcaAction),
+    unknowns: z.array(z.string()),
+    // NO_ISSUE 时给客服的解释话术（代码里的固定模板，模型只能选）
+    explanation: z.string().optional(),
+  })
+  .refine((r) => r.verdict !== "ROOT_CAUSE_FOUND" || r.rootCause !== undefined, {
+    message: "ROOT_CAUSE_FOUND 必须给出 rootCause",
+    path: ["rootCause"],
+  });
+export type RcaReport = z.infer<typeof RcaReport>;
