@@ -15,6 +15,7 @@
     "test:int": "vitest run --config vitest.int.config.ts"
   },
   "dependencies": {
+    "@marketpilot/adapter-big-market": "workspace:*",
     "@marketpilot/contracts": "workspace:*",
     "@marketpilot/eval": "workspace:*",
     "@marketpilot/harness": "workspace:*",

@@ -35,16 +35,66 @@ export interface Scenario {
 }
 
 export interface Injected {
-  datasetId: string;
+  // 仿真底座才有数据集；真实底座的 run 不带数据集
+  datasetId?: string;
+  base?: "big-market";
+  reportedAt?: string;
+  notes?: Record<string, unknown> | null;
   scenario: string;
   title: string;
-  distractor: boolean;
+  distractor?: boolean;
   seed: number;
   targetUserId: string;
   activityId: string;
   ticketText: string;
-  dataAsOf: string;
+  dataAsOf?: string;
   expected: { verdict: string; stage: string | null; code: string; keyEvidence: string[] };
+}
+
+export interface BaseStatus {
+  configured: boolean;
+  scenarios?: Scenario[];
+  health?: { baseMysql: boolean; ownMysql: boolean; redis: boolean; es: boolean; sendAwardConsumers: number; injectEnabled: boolean };
+  error?: string;
+}
+
+// 命令网关的结果（Java agent-adapter）
+export interface CommandResult {
+  status: "ACCEPTED" | "DONE" | "ALREADY_DONE" | "REJECTED" | "FAILED";
+  idempotencyKey?: string;
+  message?: string;
+  detail?: Record<string, unknown>;
+  ticketId?: string;
+}
+
+export interface ApprovalRow {
+  actionIndex: number;
+  actionType: string;
+  idempotencyKey: string;
+  decision: "DRY_RUN" | "APPROVED" | "REJECTED";
+  approver: string;
+  ticketId: string | null;
+  status: string | null;
+  message: string | null;
+  at: string;
+}
+
+export interface RaffleOrderPage {
+  dataAsOf: string;
+  syncedUpTo?: string | null;
+  total: number;
+  orders: Record<string, unknown>[];
+}
+
+export interface RaffleStats {
+  activityId?: string;
+  totalRaffleOrders?: number;
+  byState?: Record<string, number>;
+  histogram?: { at: string; count: number }[];
+  activityOrders?: number;
+  syncedUpTo?: string | null;
+  dataAsOf?: string;
+  [k: string]: unknown;
 }
 
 export interface RunSummary {
@@ -85,11 +135,22 @@ export const api = {
   login: (code: string) => req<{ ok: true }>("/auth/login", { method: "POST", body: JSON.stringify({ code }) }),
   scenarios: () => req<Scenario[]>("/demo/scenarios"),
   inject: (scenario: string, distractor: boolean) => req<Injected>("/demo/inject", { method: "POST", body: JSON.stringify({ scenario, distractor }) }),
-  submit: (ticketText: string, datasetId: string) =>
+  // datasetId 为空表示排查真实底座；reportedAt 决定排查时间窗
+  submit: (ticketText: string, datasetId?: string, reportedAt?: string) =>
     req<{ runId: string; deduplicated: boolean; traceId: string | null }>("/runs", {
       method: "POST",
-      body: JSON.stringify({ agent: "rca", idempotencyKey: `web-${crypto.randomUUID()}`, input: { ticketText }, datasetId }),
+      body: JSON.stringify({ agent: "rca", idempotencyKey: `web-${crypto.randomUUID()}`, input: { ticketText, ...(reportedAt ? { reportedAt } : {}) }, ...(datasetId ? { datasetId } : {}) }),
     }),
+  baseStatus: () => req<BaseStatus>("/base/status"),
+  injectReal: (scenario: string) => req<Injected>("/base/inject", { method: "POST", body: JSON.stringify({ scenario }) }),
+  approvals: (runId: string) => req<ApprovalRow[]>(`/runs/${runId}/approvals`),
+  previewAction: (runId: string, i: number) => req<CommandResult>(`/runs/${runId}/actions/${i}/preview`, { method: "POST", body: "{}" }),
+  approveAction: (runId: string, i: number, approver: string) => req<CommandResult>(`/runs/${runId}/actions/${i}/approve`, { method: "POST", body: JSON.stringify({ approver }) }),
+  rejectAction: (runId: string, i: number, approver: string, reason: string) =>
+    req<CommandResult>(`/runs/${runId}/actions/${i}/reject`, { method: "POST", body: JSON.stringify({ approver, reason }) }),
+  actionStatus: (runId: string, i: number) => req<CommandResult>(`/runs/${runId}/actions/${i}/status`),
+  raffleOrders: (q: Record<string, string>) => req<RaffleOrderPage>(`/ops/raffle-orders?${new URLSearchParams(q).toString()}`),
+  raffleStats: (q: Record<string, string>) => req<RaffleStats>(`/ops/raffle-stats?${new URLSearchParams(q).toString()}`),
   runs: () => req<RunSummary[]>("/runs"),
   run: (id: string) => req<RunDetail>(`/runs/${id}`),
   evidence: (id: string) => req<Evidence[]>(`/runs/${id}/evidence`),

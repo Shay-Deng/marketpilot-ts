@@ -115,6 +115,29 @@ const MIGRATIONS: { id: number; name: string; sql: string }[] = [
       ALTER TABLE agent_run ADD COLUMN IF NOT EXISTS enqueued_at timestamptz;
     `,
   },
+  {
+    id: 3,
+    name: "action approvals",
+    sql: `
+      -- 报告里高风险动作的审批记录（design.md §补偿动作）：试执行、批准执行、驳回各记一行
+      CREATE TABLE IF NOT EXISTS action_approval (
+        id              bigserial PRIMARY KEY,
+        run_id          text NOT NULL REFERENCES agent_run(run_id) ON DELETE CASCADE,
+        action_index    int NOT NULL,
+        action_type     text NOT NULL,
+        idempotency_key text NOT NULL,
+        payload         jsonb NOT NULL,
+        decision        text NOT NULL,
+        approver        text NOT NULL,
+        ticket_id       text,
+        result_status   text,
+        result_message  text,
+        result_detail   jsonb,
+        at              timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS action_approval_run_idx ON action_approval (run_id, at);
+    `,
+  },
 ];
 
 export async function migrate(pool: pg.Pool): Promise<number[]> {

@@ -1,5 +1,6 @@
 import type { Evidence, RcaReport } from "@marketpilot/contracts";
 import { useEffect, useMemo, useState } from "react";
+import { ApprovalCard } from "./Approval";
 import { api, subscribeRun } from "./api";
 import { emptyRun, reduceRun, type RunView, type StepView } from "./run-state";
 
@@ -26,7 +27,8 @@ function kindOf(e: Evidence | undefined): string {
   return k ?? "RAW";
 }
 
-export function RunPanel({ runId }: { runId: string }) {
+// realBase：run 排查的是真实底座时，报告里的可执行动作出审批卡
+export function RunPanel({ runId, realBase = false }: { runId: string; realBase?: boolean }) {
   const [view, setView] = useState<RunView>(emptyRun);
   const [evidence, setEvidence] = useState<Evidence[]>([]);
   const [open, setOpen] = useState<Evidence | null>(null);
@@ -94,7 +96,7 @@ export function RunPanel({ runId }: { runId: string }) {
         <header className="card-head">
           <h3>排查报告</h3>
         </header>
-        {view.report ? <Report report={view.report} byId={byId} onOpen={setOpen} /> : view.error ? <p className="err">{view.error}</p> : <p className="muted">报告生成后显示在这里。结论、置信度和处置建议都经过代码校验。</p>}
+        {view.report ? <Report report={view.report} byId={byId} onOpen={setOpen} runId={runId} realBase={realBase} /> : view.error ? <p className="err">{view.error}</p> : <p className="muted">报告生成后显示在这里。结论、置信度和处置建议都经过代码校验。</p>}
       </section>
 
       {open && (
@@ -163,7 +165,7 @@ function Step({ s, byId, onOpen }: { s: StepView; byId: Map<string, Evidence>; o
   );
 }
 
-function Report({ report, byId, onOpen }: { report: RcaReport; byId: Map<string, Evidence>; onOpen: (e: Evidence) => void }) {
+function Report({ report, byId, onOpen, runId, realBase }: { report: RcaReport; byId: Map<string, Evidence>; onOpen: (e: Evidence) => void; runId: string; realBase: boolean }) {
   return (
     <div className="report">
       <div className="verdict-row">
@@ -199,7 +201,7 @@ function Report({ report, byId, onOpen }: { report: RcaReport; byId: Map<string,
       </ul>
       {report.actions.length > 0 && (
         <>
-          <h4>处置建议（只读阶段，仅建议）</h4>
+          <h4>处置建议{realBase ? "" : "（仿真底座，仅建议）"}</h4>
           <ul className="actions">
             {report.actions.map((a) => (
               <li key={a.type}>
@@ -208,6 +210,8 @@ function Report({ report, byId, onOpen }: { report: RcaReport; byId: Map<string,
               </li>
             ))}
           </ul>
+          {realBase &&
+            report.actions.map((a, i) => (a.needsApproval && a.payload && a.idempotencyKey ? <ApprovalCard key={`${a.type}-${i}`} runId={runId} index={i} action={a} /> : null))}
         </>
       )}
       {report.unknowns.length > 0 && (

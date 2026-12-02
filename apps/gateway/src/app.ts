@@ -7,6 +7,7 @@ import type pg from "pg";
 import { z } from "zod";
 import { InviteAuth, parseCookies, SESSION_COOKIE, sessionCookie } from "./auth.js";
 import type { EventHub } from "./event-hub.js";
+import { type RealBaseDeps, registerRealBase } from "./real-base.js";
 
 // gateway（design.md §接入层、§SSE 事件类型；plan.md M7 / M8）
 // 提交和订阅分开：POST /runs 立即返回 runId；GET /runs/:id/events 订阅 SSE，支持 Last-Event-ID 续传
@@ -31,6 +32,8 @@ export interface GatewayDeps {
   modelName: string;
   // readiness：优雅退出时置为 false
   isReady?: () => boolean;
+  // 真实底座（Java agent-adapter）；没配置时只能用仿真底座
+  realBase?: RealBaseDeps | null;
 }
 
 const TERMINAL_EVENTS = new Set(["run.completed", "run.failed", "run.cancelled"]);
@@ -126,6 +129,8 @@ export function buildApp(d: GatewayDeps): FastifyInstance {
       expected: ds.expected,
     };
   });
+
+  registerRealBase(app, { pool: d.pool, runs, base: d.realBase ?? null, fail, rateLimited });
 
   // ---------- run ----------
   app.post("/runs", async (req, reply) => {

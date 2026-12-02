@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { AgentAdapterClient, createBigMarketReadPort } from "@marketpilot/adapter-big-market";
 import { FakeReadPort, loadOntologyYaml } from "@marketpilot/adapter-fake";
 import { BreakerRegistry } from "@marketpilot/harness";
 import { loadOntology } from "@marketpilot/operators";
@@ -41,6 +42,10 @@ await setupCheckpointer(pool);
 await fakeStore.ensureSchema();
 await queue.ensureGroup();
 
+// 真实底座：配置了 AGENT_ADAPTER_URL 才启用；没带数据集的 run 走它
+const adapter = AgentAdapterClient.fromEnv(env);
+const bigMarketPort = adapter ? createBigMarketReadPort(adapter) : null;
+
 const ledger = ModelLedger.fromEnv(pool, env);
 const models = createModelFactory(env, ledger);
 const deps: ExecutorDeps = {
@@ -50,7 +55,10 @@ const deps: ExecutorDeps = {
   breakers: new BreakerRegistry(),
   modelFor: (run) => models.modelFor(run.runId),
   portFor: async (run) => {
-    if (!run.datasetId) throw new Error("没有配置真实底座（M9），只能排查仿真数据集");
+    if (!run.datasetId) {
+      if (!bigMarketPort) throw new Error("没有配置真实底座（AGENT_ADAPTER_URL），只能排查仿真数据集");
+      return { port: bigMarketPort };
+    }
     const ds = await fakeStore.load(run.datasetId);
     if (!ds) throw new Error(`仿真数据集 ${run.datasetId} 不存在或已过期`);
     return { port: new FakeReadPort(ds), reportedAt: ds.dataAsOf };
@@ -114,7 +122,7 @@ const health = createServer((req, res) => {
 health.listen(Number(env["WORKER_HEALTH_PORT"] ?? 3001));
 
 const loops = Array.from({ length: concurrency }, (_, i) => runContext.run({ worker: owner }, () => consumerLoop(i)));
-log("worker 已启动", { owner, concurrency, model: models.name });
+log("worker 已启动", { owner, concurrency, model: models.name, realBase: adapter?.baseUrl ?? null });
 
 async function shutdown(signal: string): Promise<void> {
   if (draining) return;

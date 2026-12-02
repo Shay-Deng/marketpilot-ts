@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
-import { ApiError, api, type EvalLatest, type Injected, type Me, type RunSummary, type Scenario } from "./api";
+import { ApiError, api, type BaseStatus, type EvalLatest, type Injected, type Me, type RunSummary, type Scenario } from "./api";
+import { OpsPage } from "./Ops";
 import { RunPanel } from "./RunPanel";
 
 // 演示页（plan.md M7）：选场景 → 注入 → 输入工单 → 实时看步骤、工具调用、证据 → 报告；另有评测结果页
 
-type Tab = "demo" | "eval" | "history";
+type Tab = "demo" | "ops" | "eval" | "history";
+
+const TAB_LABEL: Record<Tab, string> = { demo: "排查演示", ops: "运营统计", history: "历史", eval: "评测结果" };
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
@@ -25,18 +28,18 @@ export function App() {
       <header className="top">
         <div className="brand">
           <strong>MarketPilot</strong>
-          <span className="muted">抽奖链路根因排查 Agent · 只读演示</span>
+          <span className="muted">抽奖链路根因排查 Agent</span>
         </div>
         <nav>
-          {(["demo", "history", "eval"] as Tab[]).map((t) => (
+          {(["demo", "ops", "history", "eval"] as Tab[]).map((t) => (
             <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
-              {t === "demo" ? "排查演示" : t === "history" ? "历史" : "评测结果"}
+              {TAB_LABEL[t]}
             </button>
           ))}
         </nav>
         <span className="model">模型 {me.model}</span>
       </header>
-      <main>{tab === "demo" ? <Demo /> : tab === "eval" ? <EvalPage /> : <History />}</main>
+      <main>{tab === "demo" ? <Demo /> : tab === "ops" ? <OpsPage /> : tab === "eval" ? <EvalPage /> : <History />}</main>
     </div>
   );
 }
@@ -69,6 +72,8 @@ function Login({ onDone }: { onDone: () => void }) {
 }
 
 function Demo() {
+  const [base, setBase] = useState<"fake" | "real">("fake");
+  const [baseStatus, setBaseStatus] = useState<BaseStatus | null>(null);
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [scenario, setScenario] = useState("F1");
   const [distractor, setDistractor] = useState(false);
@@ -81,7 +86,14 @@ function Demo() {
 
   useEffect(() => {
     void api.scenarios().then(setScenarios);
+    void api
+      .baseStatus()
+      .then(setBaseStatus)
+      .catch(() => setBaseStatus({ configured: false }));
   }, []);
+
+  const realReady = !!baseStatus?.configured && !!baseStatus.health?.injectEnabled;
+  const shown = base === "real" ? (baseStatus?.scenarios ?? []) : scenarios;
 
   const guard = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -99,23 +111,49 @@ function Demo() {
     <div className="demo">
       <section className="card setup">
         <h3>① 注入一个故障</h3>
+        <div className="base-switch">
+          <button className={base === "fake" ? "active" : ""} onClick={() => setBase("fake")}>
+            仿真底座
+          </button>
+          <button
+            className={base === "real" ? "active" : ""}
+            disabled={!baseStatus?.configured}
+            title={baseStatus?.configured ? "" : "没有配置真实底座（AGENT_ADAPTER_URL）"}
+            onClick={() => {
+              setBase("real");
+              if (!["F1", "F6"].includes(scenario)) setScenario("F1");
+            }}
+          >
+            真实底座（大营销）
+          </button>
+          {base === "real" && baseStatus?.health && (
+            <span className="muted">
+              MySQL {baseStatus.health.baseMysql ? "✓" : "✗"} · Redis {baseStatus.health.redis ? "✓" : "✗"} · ES {baseStatus.health.es ? "✓" : "✗"} · 发奖消费者 {baseStatus.health.sendAwardConsumers}
+            </span>
+          )}
+          {base === "real" && baseStatus?.error && <span className="err">{baseStatus.error}</span>}
+        </div>
         <div className="scenarios">
-          {scenarios.map((s) => (
+          {shown.map((s) => (
             <button key={s.id} className={`scenario ${scenario === s.id ? "active" : ""}`} onClick={() => setScenario(s.id)}>
               <b>{s.id}</b>
               <span>{s.title}</span>
             </button>
           ))}
         </div>
-        <label className="check">
-          <input type="checkbox" checked={distractor} onChange={(e) => setDistractor(e.target.checked)} /> 干扰版（同时注入一个无关异常，看 Agent 会不会抓错重点）
-        </label>
+        {base === "fake" ? (
+          <label className="check">
+            <input type="checkbox" checked={distractor} onChange={(e) => setDistractor(e.target.checked)} /> 干扰版（同时注入一个无关异常，看 Agent 会不会抓错重点）
+          </label>
+        ) : (
+          <p className="muted">在大营销上真实地充值、抽奖、制造故障（约 10 秒）。F1 给发奖队列临时下发拒收策略，底座不开发布确认，消息丢了任务表却记成已发送。</p>
+        )}
         <button
           className="primary"
-          disabled={busy}
+          disabled={busy || (base === "real" && !realReady)}
           onClick={() =>
             void guard(async () => {
-              const r = await api.inject(scenario, distractor);
+              const r = base === "real" ? await api.injectReal(scenario) : await api.inject(scenario, distractor);
               setInjected(r);
               setTicket(r.ticketText);
               setRunId(null);
@@ -123,13 +161,22 @@ function Demo() {
             })
           }
         >
-          在仿真底座里注入
+          {busy ? "注入中…" : base === "real" ? "在真实底座上注入" : "在仿真底座里注入"}
         </button>
 
         {injected && (
           <>
             <div className="meta">
-              数据集 <code>{injected.datasetId}</code> · 目标用户 <code>{injected.targetUserId}</code> · 200 个仿真用户 · 数据截至 {injected.dataAsOf.slice(11, 16)}
+              {injected.datasetId ? (
+                <>
+                  数据集 <code>{injected.datasetId}</code> · 目标用户 <code>{injected.targetUserId}</code> · 200 个仿真用户 · 数据截至 {injected.dataAsOf?.slice(11, 16)}
+                </>
+              ) : (
+                <>
+                  真实底座 · 活动 <code>{injected.activityId}</code> · 目标用户 <code>{injected.targetUserId}</code>
+                  {Array.isArray(injected.notes?.["stuckUsers"]) ? ` · 同批受影响 ${(injected.notes["stuckUsers"] as string[]).length} 人` : ""}
+                </>
+              )}
             </div>
             <h3>② 客服工单</h3>
             <textarea value={ticket} onChange={(e) => setTicket(e.target.value)} rows={3} />
@@ -139,7 +186,7 @@ function Demo() {
                 disabled={busy || !ticket.trim()}
                 onClick={() =>
                   void guard(async () => {
-                    const r = await api.submit(ticket, injected.datasetId);
+                    const r = await api.submit(ticket, injected.datasetId, injected.datasetId ? undefined : injected.reportedAt);
                     setRunId(r.runId);
                   })
                 }
@@ -162,7 +209,7 @@ function Demo() {
       </section>
 
       {runId ? (
-        <RunPanel runId={runId} />
+        <RunPanel runId={runId} realBase={!injected?.datasetId} />
       ) : (
         <section className="card intro">
           <h3>它怎么排查</h3>
@@ -181,7 +228,7 @@ function Demo() {
 
 function History() {
   const [runs, setRuns] = useState<RunSummary[]>([]);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<RunSummary | null>(null);
   useEffect(() => {
     void api.runs().then(setRuns);
   }, []);
@@ -191,7 +238,7 @@ function History() {
         <button className="link" onClick={() => setOpen(null)}>
           ← 返回列表
         </button>
-        <RunPanel runId={open} />
+        <RunPanel runId={open.runId} realBase={!open.datasetId} />
       </div>
     );
   }
@@ -202,6 +249,7 @@ function History() {
         <thead>
           <tr>
             <th>时间</th>
+            <th>底座</th>
             <th>工单</th>
             <th>状态</th>
             <th>结论</th>
@@ -209,8 +257,9 @@ function History() {
         </thead>
         <tbody>
           {runs.map((r) => (
-            <tr key={r.runId} className="clickable" onClick={() => setOpen(r.runId)}>
+            <tr key={r.runId} className="clickable" onClick={() => setOpen(r)}>
               <td>{new Date(r.createdAt).toLocaleString()}</td>
+              <td>{r.datasetId ? "仿真" : "大营销"}</td>
               <td>{r.ticket}</td>
               <td>{r.status}</td>
               <td>{r.verdict ?? "-"}</td>

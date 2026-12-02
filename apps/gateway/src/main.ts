@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { AgentAdapterClient } from "@marketpilot/adapter-big-market";
 import { mockModelFor, runSuite, summarize } from "@marketpilot/eval";
 import { PgFakeStore } from "@marketpilot/simulator";
 import { createModelFactory, initTelemetry, migrate, ModelLedger, RunQueue } from "@marketpilot/worker";
@@ -33,6 +34,9 @@ const ledger = ModelLedger.fromEnv(pool, env);
 const models = createModelFactory(env, ledger);
 const inviteCodes = (env["INVITE_CODES"] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 let ready = true;
+// 真实底座：AGENT_ADAPTER_URL 指向 Java agent-adapter；审批票据密钥 AGENT_TICKET_SECRET 只配在 gateway
+const adapter = AgentAdapterClient.fromEnv(env);
+const realBase = adapter ? { client: adapter, ticketSecret: env["AGENT_TICKET_SECRET"] ?? "" } : null;
 
 const app = buildApp({
   pool,
@@ -41,6 +45,7 @@ const app = buildApp({
   ledger,
   modelName: models.name,
   isReady: () => ready,
+  realBase,
   config: {
     inviteCodes,
     // 没配 SESSION_SECRET 时每次启动随机生成：重启后需要重新输入邀请码
@@ -64,7 +69,7 @@ async function ensureEvalReport(): Promise<void> {
 await ensureEvalReport().catch((err) => app.log.warn({ err }, "初始化评测结果失败"));
 
 await app.listen({ host: env["HOST"] ?? "0.0.0.0", port: Number(env["PORT"] ?? 3000) });
-app.log.info({ model: models.name, invite: inviteCodes.length > 0 }, "gateway 已启动");
+app.log.info({ model: models.name, invite: inviteCodes.length > 0, realBase: adapter?.baseUrl ?? null }, "gateway 已启动");
 
 async function shutdown(): Promise<void> {
   if (!ready) return;
