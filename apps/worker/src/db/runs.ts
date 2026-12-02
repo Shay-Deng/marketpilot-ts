@@ -18,6 +18,7 @@ export interface RunRow {
   fence: number;
   attempts: number;
   traceId: string | null;
+  traceparent: string | null;
   createdAt: string;
   finishedAt: string | null;
 }
@@ -38,6 +39,7 @@ function toRun(r: Record<string, unknown>): RunRow {
     fence: Number(r["fence"]),
     attempts: Number(r["attempts"]),
     traceId: (r["trace_id"] as string | null) ?? null,
+    traceparent: (r["traceparent"] as string | null) ?? null,
     createdAt: iso(r["created_at"])!,
     finishedAt: iso(r["finished_at"]),
   };
@@ -58,13 +60,14 @@ export class RunRepo {
   }
 
   // 幂等提交：同一个幂等键只返回同一个 run
-  async create(req: SubmitRunRequest, opts: { createdBy?: string; traceId?: string } = {}): Promise<{ run: RunRow; deduplicated: boolean }> {
+  async create(req: SubmitRunRequest, opts: { createdBy?: string; traceparent?: string } = {}): Promise<{ run: RunRow; deduplicated: boolean }> {
     const runId = `run_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
+    const traceId = opts.traceparent?.split("-")[1] ?? null;
     const ins = await this.pool.query(
-      `INSERT INTO agent_run (run_id, agent, idempotency_key, status, input, dataset_id, created_by, trace_id)
-       VALUES ($1, $2, $3, 'QUEUED', $4, $5, $6, $7)
+      `INSERT INTO agent_run (run_id, agent, idempotency_key, status, input, dataset_id, created_by, trace_id, traceparent)
+       VALUES ($1, $2, $3, 'QUEUED', $4, $5, $6, $7, $8)
        ON CONFLICT (idempotency_key) DO NOTHING RETURNING *`,
-      [runId, req.agent, req.idempotencyKey, JSON.stringify(req.input), req.datasetId ?? null, opts.createdBy ?? null, opts.traceId ?? null],
+      [runId, req.agent, req.idempotencyKey, JSON.stringify(req.input), req.datasetId ?? null, opts.createdBy ?? null, traceId, opts.traceparent ?? null],
     );
     if (ins.rows[0]) return { run: toRun(ins.rows[0]), deduplicated: false };
     const existing = await this.pool.query("SELECT * FROM agent_run WHERE idempotency_key = $1", [req.idempotencyKey]);
@@ -131,15 +134,21 @@ export class RunRepo {
     return (r.rowCount ?? 0) > 0;
   }
 
-  // reaper 用：租约过期且没结束的 run（plan.md §3 #14）
-  async listOrphans(limit = 50): Promise<string[]> {
-    const r = await this.pool.query<{ run_id: string }>(
-      `SELECT run_id FROM agent_run
-       WHERE (status = 'RUNNING' AND lease_until < now()) OR (status = 'QUEUED' AND created_at < now() - interval '30 seconds')
+  // 记录入队时间：reaper 据此判断排队消息是不是丢了
+  async markEnqueued(runId: string): Promise<void> {
+    await this.pool.query("UPDATE agent_run SET enqueued_at = now() WHERE run_id = $1", [runId]);
+  }
+
+  // reaper 用（plan.md §3 #14）：租约过期且没结束的 run，或者排队超过 60 秒还没人领的 run（消息可能丢了）
+  async listOrphans(limit = 50): Promise<{ runId: string; traceparent: string | null }[]> {
+    const r = await this.pool.query<{ run_id: string; traceparent: string | null }>(
+      `SELECT run_id, traceparent FROM agent_run
+       WHERE (status = 'RUNNING' AND (lease_until IS NULL OR lease_until < now()) AND coalesce(enqueued_at, created_at) < now() - interval '10 seconds')
+          OR (status = 'QUEUED' AND coalesce(enqueued_at, created_at) < now() - interval '60 seconds')
        ORDER BY created_at LIMIT $1`,
       [limit],
     );
-    return r.rows.map((x) => x.run_id);
+    return r.rows.map((x) => ({ runId: x.run_id, traceparent: x.traceparent }));
   }
 
   // 事件先落库再推送：序号在 agent_run.event_seq 上原子递增，再 NOTIFY 让 gateway 推给订阅者

@@ -49,7 +49,7 @@ jobs:
       - name: Eval gate
         run: pnpm eval:quick
 
-  # 接管集成测试（plan.md M5）：起一个 Postgres 16 + pgvector 服务
+  # 集成测试（plan.md M5 接管、M7 SSE 续传与 trace、M8 邀请码与预算）：起 Postgres 16 + pgvector 和 Redis
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -67,8 +67,18 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       DATABASE_URL: postgres://mp:mp_ci_only@127.0.0.1:5432/marketpilot
+      REDIS_URL: redis://127.0.0.1:6379
     steps:
       - uses: actions/checkout@v7
 
@@ -83,5 +93,5 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Takeover test
-        run: pnpm test:takeover
+      - name: Integration tests
+        run: pnpm test:int

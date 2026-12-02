@@ -10,7 +10,9 @@
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "test:takeover": "vitest run --config vitest.int.config.ts"
+    "test:takeover": "vitest run --config vitest.int.config.ts",
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts"
   },
   "dependencies": {
     "@langchain/core": "1.5.1",
@@ -23,6 +25,13 @@
     "@marketpilot/harness": "workspace:*",
     "@marketpilot/operators": "workspace:*",
     "@marketpilot/simulator": "workspace:*",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/context-async-hooks": "^3.1.1",
+    "@opentelemetry/core": "^3.1.1",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.301.2",
+    "@opentelemetry/resources": "^3.1.1",
+    "@opentelemetry/sdk-trace": "^3.1.1",
+    "ioredis": "^6.1.0",
     "pg": "^8.23.1"
   },
   "devDependencies": {

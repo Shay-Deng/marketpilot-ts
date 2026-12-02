@@ -14,7 +14,9 @@
     "sim": "tsx tools/simulator/src/cli.ts",
     "test:takeover": "pnpm --filter @marketpilot/worker test:takeover",
     "eval:quick": "tsx packages/eval/src/cli.ts quick",
-    "eval:full": "tsx packages/eval/src/cli.ts full"
+    "eval:full": "tsx packages/eval/src/cli.ts full",
+    "dev": "pnpm --parallel --filter @marketpilot/gateway --filter @marketpilot/worker --filter @marketpilot/web run dev",
+    "test:int": "pnpm --filter @marketpilot/worker test:takeover && pnpm --filter @marketpilot/gateway test:int"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

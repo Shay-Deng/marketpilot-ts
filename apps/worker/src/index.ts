@@ -5,3 +5,8 @@ export * from "./db/stores.js";
 export * from "./lease.js";
 export * from "./fenced-checkpointer.js";
 export * from "./executor.js";
+export * from "./queue.js";
+export * from "./telemetry.js";
+export * from "./context.js";
+export * from "./coalesce.js";
+export * from "./models.js";

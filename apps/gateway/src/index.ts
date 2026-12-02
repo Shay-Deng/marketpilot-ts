@@ -1,2 +1,4 @@
-// M0 空壳：只导出包名，供冒烟测试确认包能被加载
-export const PACKAGE_NAME = "@marketpilot/gateway";
+// @marketpilot/gateway：Fastify 接入层（提交 run、SSE、演示注入、评测结果、邀请码）
+export * from "./app.js";
+export * from "./auth.js";
+export * from "./event-hub.js";

@@ -1,0 +1,134 @@
+import { createServer } from "node:http";
+import { hostname } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { FakeReadPort, loadOntologyYaml } from "@marketpilot/adapter-fake";
+import { BreakerRegistry } from "@marketpilot/harness";
+import { loadOntology } from "@marketpilot/operators";
+import { PgFakeStore } from "@marketpilot/simulator";
+import { Redis } from "ioredis";
+import pg from "pg";
+import { log, runContext } from "./context.js";
+import { migrate } from "./db/migrate.js";
+import { RunRepo } from "./db/runs.js";
+import { type ExecutorDeps, executeRun } from "./executor.js";
+import { setupCheckpointer } from "./fenced-checkpointer.js";
+import { createModelFactory, ModelLedger } from "./models.js";
+import { RunQueue } from "./queue.js";
+import { initTelemetry } from "./telemetry.js";
+
+// worker 进程（plan.md M7 / M8）：从 Redis Stream 领 run → 持租约执行 → reaper 补投丢失的 run；
+// 收到 SIGTERM：readiness 置为未就绪 → 停止领新 run → 正在跑的 run 停在当前节点并让出租约 → 重新入队给别的 worker
+
+try {
+  process.loadEnvFile(join(fileURLToPath(new URL(".", import.meta.url)), "../../../.env"));
+} catch {
+  // 容器里直接用环境变量
+}
+
+const env = process.env;
+const owner = env["WORKER_ID"] ?? `worker-${hostname()}-${process.pid}`;
+const concurrency = Number(env["WORKER_CONCURRENCY"] ?? 4);
+const telemetry = initTelemetry("marketpilot-worker");
+const pool = new pg.Pool({ connectionString: env["DATABASE_URL"], max: concurrency * 3 + 4 });
+const redis = new Redis(env["REDIS_URL"] ?? "redis://127.0.0.1:6379", { maxRetriesPerRequest: null });
+const queue = new RunQueue(redis);
+const runs = new RunRepo(pool);
+const fakeStore = new PgFakeStore(pool);
+
+await migrate(pool);
+await setupCheckpointer(pool);
+await fakeStore.ensureSchema();
+await queue.ensureGroup();
+
+const ledger = ModelLedger.fromEnv(pool, env);
+const models = createModelFactory(env, ledger);
+const deps: ExecutorDeps = {
+  pool,
+  owner,
+  ontology: loadOntology(loadOntologyYaml()),
+  breakers: new BreakerRegistry(),
+  modelFor: (run) => models.modelFor(run.runId),
+  portFor: async (run) => {
+    if (!run.datasetId) throw new Error("没有配置真实底座（M9），只能排查仿真数据集");
+    const ds = await fakeStore.load(run.datasetId);
+    if (!ds) throw new Error(`仿真数据集 ${run.datasetId} 不存在或已过期`);
+    return { port: new FakeReadPort(ds), reportedAt: ds.dataAsOf };
+  },
+};
+
+let draining = false;
+const drain = new AbortController();
+
+async function consumerLoop(i: number): Promise<void> {
+  // XREADGROUP BLOCK 会占住连接，每个消费循环一条独立连接
+  const conn = redis.duplicate();
+  const q = new RunQueue(conn);
+  const consumer = `${owner}#${i}`;
+  try {
+    while (!draining) {
+      let msg;
+      try {
+        msg = await q.next(consumer, 2000);
+      } catch (err) {
+        if (draining) break;
+        log("读队列失败", { err: String(err) });
+        await new Promise((r) => setTimeout(r, 1000));
+        continue;
+      }
+      if (!msg) continue;
+      await runs.markEnqueued(msg.runId).catch(() => undefined);
+      const outcome = await executeRun(deps, msg.runId, { ...(msg.traceparent ? { traceparent: msg.traceparent } : {}), drain: drain.signal }).catch((err: unknown) => {
+        log("执行 run 失败", { runId: msg.runId, err: String(err) });
+        return "RETRY" as const;
+      });
+      await q.ack(msg.id);
+      if (outcome === "DRAINED" || outcome === "RETRY") {
+        await queue.enqueue(msg.runId, msg.traceparent);
+        await runs.markEnqueued(msg.runId);
+      }
+    }
+  } finally {
+    conn.disconnect();
+  }
+}
+
+// reaper：每 10 秒扫描"租约过期且未结束"和"排队太久"的 run 重新入队；清理崩溃消费者的待确认消息和过期数据集
+async function reap(): Promise<void> {
+  for (const o of await runs.listOrphans()) {
+    await queue.enqueue(o.runId, o.traceparent ?? undefined);
+    await runs.markEnqueued(o.runId);
+    log("reaper 重新入队", { runId: o.runId });
+  }
+  await queue.dropStalePending(5 * 60_000);
+}
+const reaper = setInterval(() => void reap().catch((err) => log("reaper 出错", { err: String(err) })), 10_000);
+const cleaner = setInterval(() => void fakeStore.cleanup(24).catch(() => undefined), 3600_000);
+
+const health = createServer((req, res) => {
+  const ready = !draining;
+  if (req.url === "/healthz/live") return void res.writeHead(200).end("ok");
+  if (req.url === "/healthz/ready") return void res.writeHead(ready ? 200 : 503).end(ready ? "ready" : "draining");
+  res.writeHead(404).end();
+});
+health.listen(Number(env["WORKER_HEALTH_PORT"] ?? 3001));
+
+const loops = Array.from({ length: concurrency }, (_, i) => runContext.run({ worker: owner }, () => consumerLoop(i)));
+log("worker 已启动", { owner, concurrency, model: models.name });
+
+async function shutdown(signal: string): Promise<void> {
+  if (draining) return;
+  draining = true;
+  log("收到退出信号，开始优雅退出", { signal });
+  clearInterval(reaper);
+  clearInterval(cleaner);
+  drain.abort(new Error(signal));
+  await Promise.race([Promise.allSettled(loops), new Promise((r) => setTimeout(r, 20_000))]);
+  health.close();
+  await telemetry.shutdown().catch(() => undefined);
+  redis.disconnect();
+  await pool.end();
+  process.exit(0);
+}
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+process.on("SIGINT", () => void shutdown("SIGINT"));

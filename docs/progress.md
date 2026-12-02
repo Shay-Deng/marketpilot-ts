@@ -253,3 +253,36 @@
 ### 需要你提供
 
 - 真实模型的 `MODEL_BASE_URL / MODEL_NAME / MODEL_API_KEY`（OpenAI 兼容，可选 `FALLBACK_` 一组），写进本机 `.env` 后跑 `pnpm eval:full --n 5`
+
+## M7 gateway、worker 队列、演示页（2026-12-02，已完成）
+
+对应章节：§接入层、§SSE 事件类型、§Trace 结构、§运行时（队列、租约）；plan.md M7。
+
+### 已完成
+
+- `apps/worker`
+  - Redis Stream 队列 `mp:runs`（消费组 `workers`），每个消费循环用独立连接；reaper 每 10 秒把无主的 QUEUED / 租约过期的 RUNNING run 重新入队
+  - OTel：`POST /runs` → `rca.run` → `node.*` → `tool.*` / `model.*` 共用一个 traceId，traceparent 存在 run 记录和队列消息里；导出到 OTLP（配 `OTEL_EXPORTER_OTLP_ENDPOINT`）或控制台
+  - 增量事件合并（CoalescingEmitter），避免 token 级事件刷爆 run_event
+  - 模型账本：按 `MODEL_PRICE_*` 记成本，`DAILY_MODEL_BUDGET_USD` 超了就拒绝新 run
+  - 健康检查 `:3001/healthz/ready`；SIGTERM 时停止拉新消息，把在跑的 run 放回队列
+- `apps/gateway`（Fastify）
+  - `POST /runs`（幂等键）、`GET /runs[/:id]`、`/runs/:id/evidence`、`POST /runs/:id/cancel`、`GET /runs/:id/events`（SSE，支持 `Last-Event-ID` 续传，15 秒心跳）
+  - `/demo/scenarios`、`/demo/inject`（在仿真底座里生成数据集）、`/eval/latest`
+  - 邀请码登录（HMAC cookie）、按 IP 每分钟限流、每日模型预算
+  - 事件推送：Postgres `LISTEN run_event` 广播 + 轮询兜底
+- `apps/web`（Vite + React）：排查演示（选场景 → 注入 → 工单 → 实时步骤 / 工具 / 证据 → 报告 + 证据抽屉）、历史、评测结果
+- 根目录 `pnpm dev` 同时起 gateway / worker / web；CI 的 integration job 增加 Redis 服务
+
+### 验收（Claude 自测结果）
+
+- `pnpm --filter @marketpilot/gateway test:int` → 6 passed：幂等、SSE 断开后从第 6 条续上且序号连续不重复、同一 run 的 span 只有一个 traceId、邀请码 401 / 登录、预算 0 → 429 友好提示、限流 429、队列消息带 traceparent
+- 手工：`pnpm dev` → 打开 http://localhost:5173 → 选 F1 → 注入 → 开始排查 → 约 10 步后得到 ROOT_CAUSE_FOUND · S7 · 置信度高；评测页显示 quick 评测 16/16
+
+### 偏离设计（附原因）
+
+- **没配模型 key 时 worker 用 Mock 模型**：本地和 CI 不依赖外部服务；页面右上角显示当前模型名，不会混淆
+- **运行时直接用 tsx 跑 TS，不先编译**：演示项目，省掉构建步骤；启动多 1 秒左右可以接受
+- **node span 由 `step.started` 事件驱动**：LangGraph 没有稳定的节点级钩子，复用已有事件最简单
+- **gateway 依赖 worker 包的 db 层**（RunRepo、migrate 等）：避免再拆一个 `db` 包；两者部署在同一个仓库同一个版本
+- **邀请码、限流、预算提前到 M7 做**：公网演示必须有，和接口一起测更方便

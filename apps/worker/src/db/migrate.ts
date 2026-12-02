@@ -107,6 +107,14 @@ const MIGRATIONS: { id: number; name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    id: 2,
+    name: "queue bookkeeping and traceparent",
+    sql: `
+      ALTER TABLE agent_run ADD COLUMN IF NOT EXISTS traceparent text;
+      ALTER TABLE agent_run ADD COLUMN IF NOT EXISTS enqueued_at timestamptz;
+    `,
+  },
 ];
 
 export async function migrate(pool: pg.Pool): Promise<number[]> {
