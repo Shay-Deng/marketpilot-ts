@@ -1,0 +1,109 @@
+# 生产部署（plan.md M8）：单机 Docker Compose
+# 用法：cp .env.example .env 并填写 → docker compose -f docker-compose.prod.yml up -d --build
+# Postgres / Redis / gateway / worker 都不对外暴露端口，只有 Caddy 监听 80 / 443
+name: marketpilot
+
+x-app: &app
+  build:
+    context: .
+    target: app
+  image: marketpilot-app:latest
+  init: true
+  restart: unless-stopped
+  env_file:
+    - path: ${APP_ENV_FILE:-.env}
+      required: false
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+x-app-env: &app-env
+  DATABASE_URL: postgres://${POSTGRES_USER:-mp}:${POSTGRES_PASSWORD:?在 .env 里设置 POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-marketpilot}
+  REDIS_URL: redis://redis:6379
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?在 .env 里设置 POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-marketpilot}
+      PGDATABASE: ${POSTGRES_DB:-marketpilot}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  gateway:
+    <<: *app
+    command: ["node", "--import", "tsx", "apps/gateway/src/main.ts"]
+    environment:
+      <<: *app-env
+      PORT: "3000"
+      COOKIE_SECURE: ${COOKIE_SECURE:-1}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+
+  worker:
+    <<: *app
+    command: ["node", "--import", "tsx", "apps/worker/src/main.ts"]
+    environment:
+      <<: *app-env
+    # 至少两个副本：一个退出时另一个接手它的 run
+    deploy:
+      replicas: ${WORKER_REPLICAS:-2}
+    # 收到 SIGTERM 后要等当前节点跑完、让出租约，留足时间
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/healthz/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+
+  web:
+    build:
+      context: .
+      target: web
+    image: marketpilot-web:latest
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      gateway:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  redisdata:
+  caddy_data:
+  caddy_config:

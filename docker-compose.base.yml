@@ -1,0 +1,148 @@
+# 生产编排的真实底座叠加层（plan.md M8 + docs/progress.md「接真实底座」）
+# 用法：docker compose -f docker-compose.prod.yml -f docker-compose.base.yml up -d --build
+#   需要 .env 里的 BIG_MARKET_HOME 指向底座仓库，且已在底座仓库里 mvn package 出 big-market-app.jar
+# 中间件定义复用 java/base-env/docker-compose.yml（本机开发同一份），这里只去掉对外端口、换到单独的 base 网络。
+# 底座自带的 canal 配置写死了主机名 mysql / canal-server / elasticsearch，所以在 base 网络上给这几个别名；
+# Redis 和 MarketPilot 自己的 redis 重名，底座的叫 base-redis，只在 base 网络上。
+# agent-adapter 同时在两个网络上：MarketPilot 通过它读底座，底座网络之外谁也碰不到底座。
+
+x-base-net: &base-net
+  networks:
+    - base
+
+services:
+  mysql:
+    extends: { file: java/base-env/docker-compose.yml, service: mysql }
+    ports: !reset []
+    restart: unless-stopped
+    <<: *base-net
+
+  base-redis:
+    extends: { file: java/base-env/docker-compose.yml, service: redis }
+    ports: !reset []
+    restart: unless-stopped
+    <<: *base-net
+
+  rabbitmq:
+    extends: { file: java/base-env/docker-compose.yml, service: rabbitmq }
+    ports: !reset []
+    restart: unless-stopped
+    <<: *base-net
+
+  elasticsearch:
+    extends: { file: java/base-env/docker-compose.yml, service: elasticsearch }
+    ports: !reset []
+    restart: unless-stopped
+    <<: *base-net
+
+  canal-server:
+    extends: { file: java/base-env/docker-compose.yml, service: canal-server }
+    restart: unless-stopped
+    <<: *base-net
+
+  canal-adapter:
+    extends: { file: java/base-env/docker-compose.yml, service: canal-adapter }
+    restart: unless-stopped
+    <<: *base-net
+
+  openai-account-stub:
+    extends: { file: java/base-env/docker-compose.yml, service: openai-account-stub }
+    ports: !reset []
+    restart: unless-stopped
+    <<: *base-net
+
+  # 底座应用本体：jar 来自底座仓库的构建产物，不进本仓库
+  base-app:
+    build:
+      context: java/base-env
+      dockerfile: base-app/Dockerfile
+      additional_contexts:
+        bigmarket: ${BIG_MARKET_HOME:?在 .env 里设置 BIG_MARKET_HOME 为底座仓库路径}/big-market-app/target
+    image: marketpilot-base-app:latest
+    restart: unless-stopped
+    environment:
+      BASE_MYSQL_ADDR: mysql:3306
+      BASE_MYSQL_ROOT_PASSWORD: ${BASE_MYSQL_ROOT_PASSWORD:-123456}
+      BASE_REDIS_HOST: base-redis
+      BASE_REDIS_PORT: "6379"
+      BASE_RABBITMQ_ADDR: rabbitmq
+      BASE_RABBITMQ_PASSWORD: ${BASE_RABBITMQ_PASSWORD:-admin}
+      BASE_ES_ADDR: elasticsearch:9200
+      BASE_STUB_URL: http://openai-account-stub:8091
+      # 本编排不跑 xxl-job：底座的定时补偿任务不执行，注册失败只打日志
+      BASE_XXL_URL: http://127.0.0.1:9090/xxl-job-admin
+      BASE_JAVA_OPTS: -Duser.timezone=Asia/Shanghai -XX:MaxRAMPercentage=60
+    volumes:
+      - baselogs:/app/data/log
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://127.0.0.1:8098/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 90s
+      retries: 10
+    depends_on:
+      mysql:
+        condition: service_healthy
+      base-redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    <<: *base-net
+
+  agent-adapter:
+    build:
+      context: java/agent-adapter
+    image: marketpilot-agent-adapter:latest
+    restart: unless-stopped
+    environment:
+      AGENT_ADAPTER_TOKEN: ${AGENT_ADAPTER_TOKEN:?在 .env 里设置 AGENT_ADAPTER_TOKEN}
+      AGENT_TICKET_SECRET: ${AGENT_TICKET_SECRET:?在 .env 里设置 AGENT_TICKET_SECRET}
+      BASE_MYSQL_JDBC_PREFIX: jdbc:mysql://mysql:3306
+      AGENT_DB_URL: jdbc:mysql://mysql:3306/agent_adapter
+      BASE_REDIS_HOST: base-redis
+      BASE_REDIS_PORT: "6379"
+      BASE_RABBITMQ_HOST: rabbitmq
+      BASE_RABBITMQ_PASSWORD: ${BASE_RABBITMQ_PASSWORD:-admin}
+      BASE_ES_URL: http://elasticsearch:9200
+      BASE_LOG_PATH: /base-logs/log_info.log
+      BASE_LOG_ZONE: Asia/Shanghai
+      # 演示环境要能现场注入故障；注入只改底座的测试数据，结束或下次注入前自动还原
+      AGENT_INJECT_ENABLED: ${AGENT_INJECT_ENABLED:-true}
+      BASE_MYSQL_INJECT_PASSWORD: ${BASE_MYSQL_ROOT_PASSWORD:-123456}
+      BASE_RABBITMQ_MGMT_URL: http://rabbitmq:15672
+      BASE_RABBITMQ_MGMT_AUTH: admin:${BASE_RABBITMQ_PASSWORD:-admin}
+      BASE_API_URL: http://base-app:8098
+    volumes:
+      - baselogs:/base-logs:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+      base-redis:
+        condition: service_healthy
+      base-app:
+        condition: service_started
+    networks:
+      - default
+      - base
+
+  gateway:
+    environment:
+      AGENT_ADAPTER_URL: http://agent-adapter:8099
+      AGENT_ADAPTER_TOKEN: ${AGENT_ADAPTER_TOKEN}
+      AGENT_TICKET_SECRET: ${AGENT_TICKET_SECRET}
+
+  worker:
+    environment:
+      AGENT_ADAPTER_URL: http://agent-adapter:8099
+      AGENT_ADAPTER_TOKEN: ${AGENT_ADAPTER_TOKEN}
+      # worker 只拿审批后的票据去执行，自己不持有签发密钥（设计 §命令网关）
+      AGENT_TICKET_SECRET: ""
+
+networks:
+  base:
+
+volumes:
+  mysqldata:
+  baselogs:

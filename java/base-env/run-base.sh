@@ -4,19 +4,36 @@
 # 用法：BIG_MARKET_HOME=~/Downloads/business-base/big-market java/base-env/run-base.sh
 #   先在底座仓库里 mvn -q package -DskipTests 打出 big-market-app/target/big-market-app.jar（需要 JDK 17+）
 # 底座的应用日志写在当前目录的 ./data/log/log_info.log；agent-adapter 的 BASE_LOG_PATH 指向它（F2 / F4 和 S3/S4 的真实决策要用）
+# 生产编排（docker-compose.base.yml）里同一个脚本跑在容器里，各中间件地址用下面的 BASE_*_ADDR 覆盖
 set -euo pipefail
-HOME_DIR="${BIG_MARKET_HOME:?请设置 BIG_MARKET_HOME 为底座仓库路径}"
-JAR="${BIG_MARKET_JAR:-$HOME_DIR/big-market-app/target/big-market-app.jar}"
 HOST="${BASE_ENV_HOST:-127.0.0.1}"
+if [[ -n "${BIG_MARKET_JAR:-}" ]]; then
+  JAR="$BIG_MARKET_JAR"
+else
+  JAR="${BIG_MARKET_HOME:?请设置 BIG_MARKET_HOME 为底座仓库路径}/big-market-app/target/big-market-app.jar"
+fi
+MYSQL="${BASE_MYSQL_ADDR:-$HOST:13306}"
+REDIS_HOST="${BASE_REDIS_HOST:-$HOST}"
+REDIS_PORT="${BASE_REDIS_PORT:-16380}"
+RABBIT="${BASE_RABBITMQ_ADDR:-$HOST}"
+ES="${BASE_ES_ADDR:-$HOST:9200}"
+STUB="${BASE_STUB_URL:-http://$HOST:8091}"
+XXL="${BASE_XXL_URL:-http://$HOST:9090/xxl-job-admin}"
+DBPW="${BASE_MYSQL_ROOT_PASSWORD:-123456}"
 Q='useUnicode=true&characterEncoding=utf8&autoReconnect=true&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true'
 exec java --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED --add-opens java.base/java.math=ALL-UNNAMED \
-  "-Dspring.rabbitmq.addresses=$HOST" \
-  "-Dspring.elasticsearch.datasource.url=jdbc:es://http://$HOST:9200" \
-  "-Dmini-db-router.jdbc.datasource.db00.url=jdbc:mysql://$HOST:13306/big_market?$Q" \
-  "-Dmini-db-router.jdbc.datasource.db01.url=jdbc:mysql://$HOST:13306/big_market_01?$Q" \
-  "-Dmini-db-router.jdbc.datasource.db02.url=jdbc:mysql://$HOST:13306/big_market_02?$Q" \
-  "-Dredis.sdk.config.host=$HOST" -Dredis.sdk.config.port=16380 \
+  ${BASE_JAVA_OPTS:-} \
+  "-Dspring.rabbitmq.addresses=$RABBIT" \
+  "-Dspring.rabbitmq.password=${BASE_RABBITMQ_PASSWORD:-admin}" \
+  "-Dspring.elasticsearch.datasource.url=jdbc:es://http://$ES" \
+  "-Dmini-db-router.jdbc.datasource.db00.url=jdbc:mysql://$MYSQL/big_market?$Q" \
+  "-Dmini-db-router.jdbc.datasource.db01.url=jdbc:mysql://$MYSQL/big_market_01?$Q" \
+  "-Dmini-db-router.jdbc.datasource.db02.url=jdbc:mysql://$MYSQL/big_market_02?$Q" \
+  "-Dmini-db-router.jdbc.datasource.db00.password=$DBPW" \
+  "-Dmini-db-router.jdbc.datasource.db01.password=$DBPW" \
+  "-Dmini-db-router.jdbc.datasource.db02.password=$DBPW" \
+  "-Dredis.sdk.config.host=$REDIS_HOST" "-Dredis.sdk.config.port=$REDIS_PORT" \
   -Ddubbo.registry.address=N/A \
-  "-Dxxl.job.admin.addresses=http://$HOST:9090/xxl-job-admin" \
-  "-Dgateway.config.apiHost=http://$HOST:8091" \
+  "-Dxxl.job.admin.addresses=$XXL" \
+  "-Dgateway.config.apiHost=$STUB" \
   -jar "$JAR"

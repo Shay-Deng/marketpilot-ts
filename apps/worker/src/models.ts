@@ -64,7 +64,11 @@ export class ModelLedger {
 
 export function createModelFactory(env: Record<string, string | undefined>, ledger: ModelLedger): { name: string; modelFor: (runId: string) => ModelGateway } {
   const eps = endpointsFromEnv(env);
-  if (!eps) return { name: "mock", modelFor: () => new MockModel() };
+  if (!eps) {
+    // 没配模型 key 时用 Mock；MOCK_MODEL_DELAY_MS 让演示时能看清每一步（也方便验收 SIGTERM 接手）
+    const delayMs = Number(env["MOCK_MODEL_DELAY_MS"] ?? 0);
+    return { name: "mock", modelFor: () => (delayMs > 0 ? delayed(new MockModel(), delayMs) : new MockModel()) };
+  }
   return {
     name: eps.primary.model,
     modelFor: (runId) =>
@@ -75,5 +79,15 @@ export function createModelFactory(env: Record<string, string | undefined>, ledg
         budgetGuard: ledger.guard,
         onUsage: (u) => void ledger.record(runId, u).catch(() => undefined),
       }),
+  };
+}
+
+// 给模型调用加固定延迟（只用于 Mock 演示）
+function delayed(inner: ModelGateway, ms: number): ModelGateway {
+  return {
+    async call(req) {
+      await new Promise((r) => setTimeout(r, ms));
+      return inner.call(req);
+    },
   };
 }

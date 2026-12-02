@@ -1,0 +1,15 @@
+# 构建上下文里不要带依赖、产物、密钥和本地文件
+**/node_modules
+**/dist
+**/coverage
+**/*.tsbuildinfo
+.git
+.github
+.claude
+.env
+.env.*
+!.env.example
+reports
+**/.DS_Store
+**/*.log
+**/target

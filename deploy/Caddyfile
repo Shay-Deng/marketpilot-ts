@@ -1,0 +1,32 @@
+# Caddy（plan.md M8）：自动 HTTPS；/api 转发到 gateway（SSE 不缓冲）；其余是前端静态文件
+# SITE_ADDRESS 填域名即可自动申请证书；本机试跑可以填 :80 走纯 HTTP
+{$SITE_ADDRESS:localhost} {
+	# 健康检查直接透给 gateway：curl https://<域名>/healthz/ready
+	handle /healthz/* {
+		reverse_proxy gateway:3000
+	}
+
+	handle_path /api/* {
+		reverse_proxy gateway:3000 {
+			# SSE 立即刷新，不攒缓冲
+			flush_interval -1
+		}
+	}
+
+	handle {
+		encode zstd gzip
+		root * /srv
+		# 带 hash 的静态资源长缓存，index.html 不缓存
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		header /index.html Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}
