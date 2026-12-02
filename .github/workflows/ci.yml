@@ -49,6 +49,20 @@ jobs:
       - name: Eval gate
         run: pnpm eval:quick
 
+  # Java agent-adapter（接真实底座）：单测含与 TS 侧对拍的审批票据固定向量
+  java:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Test agent-adapter
+        run: mvn -B -q -f java/agent-adapter/pom.xml test
+
   # 集成测试（plan.md M5 接管、M7 SSE 续传与 trace、M8 邀请码与预算）：起 Postgres 16 + pgvector 和 Redis
   integration:
     runs-on: ubuntu-latest

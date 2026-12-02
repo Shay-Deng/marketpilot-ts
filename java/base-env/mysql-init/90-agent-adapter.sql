@@ -1,0 +1,108 @@
+-- agent-adapter 自己的库和账号（docs/progress.md「接真实底座」）
+-- 底座已有的库表一行不动；这里只新增一个库 agent_adapter 和两个账号
+-- 本文件只用于本机 / 测试环境的 MySQL 初始化；生产库由 DBA 按同样的语句执行，口令另行设置
+
+CREATE DATABASE IF NOT EXISTS agent_adapter DEFAULT CHARSET utf8mb4;
+
+-- 只读账号：只能查底座的三个库（设计 §读写分离：只读账号 + 脱敏 + 行数上限）
+CREATE USER IF NOT EXISTS 'agent_ro'@'%' IDENTIFIED BY 'agent_ro_dev_only';
+GRANT SELECT ON big_market.* TO 'agent_ro'@'%';
+GRANT SELECT ON big_market_01.* TO 'agent_ro'@'%';
+GRANT SELECT ON big_market_02.* TO 'agent_ro'@'%';
+
+-- 读写账号：只能写 agent_adapter 库（命令幂等表等），碰不到底座的库
+CREATE USER IF NOT EXISTS 'agent_rw'@'%' IDENTIFIED BY 'agent_rw_dev_only';
+GRANT SELECT, INSERT, UPDATE, DELETE ON agent_adapter.* TO 'agent_rw'@'%';
+FLUSH PRIVILEGES;
+
+USE agent_adapter;
+
+-- 命令幂等表：同一个幂等键只执行一次，重放直接返回第一次的结果（设计 §断点恢复 2）
+CREATE TABLE IF NOT EXISTS agent_command (
+  id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  idempotency_key  VARCHAR(128) NOT NULL,
+  command_type     VARCHAR(32)  NOT NULL,
+  ticket_id        VARCHAR(64)  NOT NULL,
+  payload_hash     CHAR(64)     NOT NULL,
+  payload          JSON         NOT NULL,
+  actor_user_id    VARCHAR(64)  NOT NULL,
+  run_id           VARCHAR(64)  NOT NULL,
+  step_id          VARCHAR(64)  NOT NULL,
+  dry_run          TINYINT(1)   NOT NULL DEFAULT 0,
+  status           VARCHAR(16)  NOT NULL,
+  result           JSON         NULL,
+  error            VARCHAR(512) NULL,
+  create_time      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  update_time      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uq_idempotency_key (idempotency_key),
+  KEY idx_ticket (ticket_id)
+) COMMENT='命令网关幂等表';
+
+-- 命令审计：每次提交都记一行（含被拒绝的）。被拒绝的不进幂等表，避免一个错误请求占住幂等键、挡住之后合法的审批
+CREATE TABLE IF NOT EXISTS agent_command_audit (
+  id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  idempotency_key  VARCHAR(128) NOT NULL,
+  command_type     VARCHAR(32)  NOT NULL,
+  payload_hash     CHAR(64)     NOT NULL,
+  payload          JSON         NOT NULL,
+  actor_user_id    VARCHAR(64)  NOT NULL,
+  run_id           VARCHAR(64)  NOT NULL,
+  dry_run          TINYINT(1)   NOT NULL DEFAULT 0,
+  outcome          VARCHAR(16)  NOT NULL,
+  message          VARCHAR(512) NULL,
+  create_time      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY idx_key (idempotency_key)
+) COMMENT='命令网关审计（每次提交一行）';
+
+-- 已使用的审批票据：一张票只能用一次
+CREATE TABLE IF NOT EXISTS agent_ticket_used (
+  ticket_id   VARCHAR(64) NOT NULL PRIMARY KEY,
+  used_time   DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+) COMMENT='审批票据使用记录';
+
+-- 运维事件：消费者上下线、手工改 Redis、配置变更、装配等（底座没有这类记录，由运维侧 / 注入器写入）
+CREATE TABLE IF NOT EXISTS agent_ops_event (
+  id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  event_id     VARCHAR(64)  NOT NULL UNIQUE,
+  activity_id  BIGINT       NULL,
+  event_time   DATETIME(3)  NOT NULL,
+  event_type   VARCHAR(32)  NOT NULL,
+  target       VARCHAR(128) NOT NULL,
+  detail       VARCHAR(512) NOT NULL,
+  KEY idx_activity_time (activity_id, event_time)
+) COMMENT='运维事件';
+
+-- 配置变更记录：底座直接改表，不留变更历史；由命令网关 / 运维侧记录
+CREATE TABLE IF NOT EXISTS agent_config_change (
+  id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  change_id    VARCHAR(64)  NOT NULL UNIQUE,
+  activity_id  BIGINT       NOT NULL,
+  change_time  DATETIME(3)  NOT NULL,
+  summary      VARCHAR(512) NOT NULL,
+  KEY idx_activity (activity_id, change_time)
+) COMMENT='活动配置变更记录';
+
+-- 活动风险名单（设计 §风险名单节点；名单本身在 Redis Set，这里存明细和原因）
+CREATE TABLE IF NOT EXISTS agent_risk_list (
+  id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  activity_id  BIGINT       NOT NULL,
+  user_id      VARCHAR(128) NOT NULL,
+  risk_level   VARCHAR(16)  NOT NULL,
+  listed_time  DATETIME(3)  NOT NULL,
+  reason       VARCHAR(256) NOT NULL,
+  UNIQUE KEY uq_activity_user (activity_id, user_id)
+) COMMENT='活动风险名单';
+
+-- 待发放表（设计 §先复核后发放：award_hold）
+CREATE TABLE IF NOT EXISTS agent_award_hold (
+  id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  user_id      VARCHAR(128) NOT NULL,
+  activity_id  BIGINT       NOT NULL,
+  order_id     VARCHAR(12)  NOT NULL,
+  award_id     INT          NOT NULL,
+  status       VARCHAR(16)  NOT NULL,
+  create_time  DATETIME(3)  NOT NULL,
+  release_time DATETIME(3)  NOT NULL,
+  UNIQUE KEY uq_order_award (order_id, award_id),
+  KEY idx_user (user_id, activity_id)
+) COMMENT='待发放表';

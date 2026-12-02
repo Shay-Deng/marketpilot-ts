@@ -13,3 +13,6 @@ coverage/
 .DS_Store
 *.log
 reports/
+
+# Java 构建产物
+java/**/target/

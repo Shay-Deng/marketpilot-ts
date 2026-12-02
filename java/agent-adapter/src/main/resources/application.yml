@@ -1,0 +1,80 @@
+# agent-adapter 配置：全部从环境变量读，默认值只适用于本机 java/base-env
+server:
+  port: ${AGENT_ADAPTER_PORT:8099}
+
+spring:
+  application:
+    name: agent-adapter
+  data:
+    redis:
+      host: ${BASE_REDIS_HOST:127.0.0.1}
+      port: ${BASE_REDIS_PORT:16380}
+      password: ${BASE_REDIS_PASSWORD:}
+  rabbitmq:
+    host: ${BASE_RABBITMQ_HOST:127.0.0.1}
+    port: ${BASE_RABBITMQ_PORT:5672}
+    username: ${BASE_RABBITMQ_USER:admin}
+    password: ${BASE_RABBITMQ_PASSWORD:admin}
+  # 不用 Spring 自动配置的单数据源：底座三个库 + 自己的库分别建
+  autoconfigure:
+    exclude: org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  health:
+    # 健康检查只看自己能否起来；依赖是否可用由 /agent/v1/health 单独报告
+    rabbit:
+      enabled: false
+    redis:
+      enabled: false
+
+agent:
+  # MarketPilot 调用本服务的令牌（请求头 X-Agent-Token）；为空时拒绝所有请求。不给默认值，忘了配就是全拒，不会带着已知口令上线
+  token: ${AGENT_ADAPTER_TOKEN:}
+  # 审批票据的 HMAC 密钥：只有 MarketPilot gateway（审批方）和这里知道，worker 拿不到；为空时拒绝所有写操作
+  ticket-secret: ${AGENT_TICKET_SECRET:}
+  base:
+    # 底座库所在实例；只读账号只有 SELECT 权限
+    jdbc-prefix: ${BASE_MYSQL_JDBC_PREFIX:jdbc:mysql://127.0.0.1:13306}
+    ro-user: ${BASE_MYSQL_RO_USER:agent_ro}
+    ro-password: ${BASE_MYSQL_RO_PASSWORD:agent_ro_dev_only}
+    # 与底座 mini-db-router 配置一致：2 库 × 4 表，按 userId 路由
+    db-count: 2
+    tb-count: 4
+    # 底座 DATETIME 存的是这个时区的墙上时间
+    zone: Asia/Shanghai
+    es-url: ${BASE_ES_URL:http://127.0.0.1:9200}
+    # 发奖消息的队列名（底座 spring.rabbitmq.topic.send_award）
+    send-award-queue: send_award
+  own:
+    jdbc-url: ${AGENT_DB_URL:jdbc:mysql://127.0.0.1:13306/agent_adapter}
+    user: ${AGENT_DB_USER:agent_rw}
+    password: ${AGENT_DB_PASSWORD:agent_rw_dev_only}
+  # 发奖超过这么多分钟仍未到账，算 S7 异常（与 MarketPilot 链路本体参数一致）
+  award-task-timeout-min: 5
+  # 单次查询最多返回多少行（设计 §读写分离：行数上限）
+  max-rows: 500
+  # 健康门禁：最近 N 分钟发奖成功率低于阈值时拒绝补发
+  health-gate:
+    window-min: 5
+    min-success-rate: 0.99
+    min-samples: 5
+    # 只统计发放后会回写 award_state=completed 的奖品类型。底座的 openai_use_count 发放成功也不回写状态、
+    # openai_model 没有发放实现，把它们算进来成功率永远上不去
+    award-keys: user_credit_random
+  # 故障注入器：只在测试环境打开；打开时用有写权限的账号
+  inject:
+    enabled: ${AGENT_INJECT_ENABLED:false}
+    user: ${BASE_MYSQL_INJECT_USER:root}
+    password: ${BASE_MYSQL_INJECT_PASSWORD:123456}
+    rabbitmq-management-url: ${BASE_RABBITMQ_MGMT_URL:http://127.0.0.1:15672}
+    # 管理接口账号，形如 用户名:口令
+    rabbitmq-management-auth: ${BASE_RABBITMQ_MGMT_AUTH:admin:admin}
+    base-api-url: ${BASE_API_URL:http://127.0.0.1:8098}

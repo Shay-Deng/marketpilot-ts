@@ -1,0 +1,7 @@
+# 覆盖 canal-adapter 默认的 bootstrap：不用远程配置库 canal_manager（底座环境里没有这个库），直接读本地 application.yml
+canal:
+  manager:
+    jdbc:
+      url:
+      username:
+      password:
