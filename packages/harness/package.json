@@ -10,5 +10,10 @@
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
+  },
+  "dependencies": {
+    "@marketpilot/contracts": "workspace:*",
+    "@marketpilot/operators": "workspace:*",
+    "zod": "^4.6.7"
   }
 }

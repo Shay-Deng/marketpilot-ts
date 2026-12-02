@@ -361,3 +361,16 @@ export const READ_PORT_SCHEMAS = {
 
 export type ReadPortMethod = keyof MarketingReadPort;
 export const READ_PORT_METHODS = Object.keys(READ_PORT_SCHEMAS) as ReadPortMethod[];
+
+// 读端口实现抛出的错误：harness 按 code 映射成工具错误码。
+// 其他任何异常一律当作 TRANSIENT（瞬时错误）。
+export type PortErrorCode = "NOT_FOUND" | "TRANSIENT" | "INVALID_ARGS" | "PERMISSION_DENIED";
+
+export class PortError extends Error {
+  override name = "PortError";
+  readonly code: PortErrorCode;
+  constructor(code: PortErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}

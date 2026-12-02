@@ -23,6 +23,8 @@ export const ToolError = z.object({
   message: z.string(),
   // 字段级错误（INVALID_ARGS 时告诉模型哪个字段、为什么）
   issues: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
+  // true 表示 run 应当终止（如循环检测第二次触发），由图节点据此停止
+  terminal: z.boolean().optional(),
 });
 export type ToolError = z.infer<typeof ToolError>;
 
