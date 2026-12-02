@@ -7,9 +7,12 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@langchain/core": "1.5.1",
+    "@langchain/langgraph": "1.7.5",
     "@marketpilot/contracts": "workspace:*",
     "@marketpilot/harness": "workspace:*",
-    "@marketpilot/operators": "workspace:*"
+    "@marketpilot/operators": "workspace:*",
+    "zod": "^4.6.7"
   },
   "scripts": {
     "lint": "eslint .",

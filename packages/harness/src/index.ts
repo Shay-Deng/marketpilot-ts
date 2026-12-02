@@ -14,3 +14,4 @@ export * from "./invocation-log.js";
 export * from "./context/layers.js";
 export * from "./lifecycle.js";
 export * from "./read-port-tools.js";
+export * from "./model/gateway.js";

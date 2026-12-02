@@ -3,3 +3,7 @@ packages:
   - packages/*
   - packages/agents/*
   - tools/*
+
+# 依赖的安装脚本：默认全部不运行；esbuild 的二进制由可选依赖提供，不需要它的 postinstall
+allowBuilds:
+  esbuild: false

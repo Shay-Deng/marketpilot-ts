@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Id } from "./common.js";
+import { Id, IsoDateTime } from "./common.js";
 
 // run 状态机（design.md §执行状态机；plan.md §3 #13 增加 QUEUED）
 export const RUN_STATUSES = [
@@ -30,6 +30,8 @@ export const SubmitRunRequest = z.object({
     // 演示页可以直接带上；没带时由抽取节点从工单里抽
     userId: Id.optional(),
     activityId: Id.optional(),
+    // 工单提交时间，排查时间窗按它往前推 24 小时；不传用当前时间（仿真数据集用它的 dataAsOf）
+    reportedAt: IsoDateTime.optional(),
   }),
   // 仿真底座的数据集 id（plan.md §3 #18），只在接仿真底座时使用
   datasetId: Id.optional(),
