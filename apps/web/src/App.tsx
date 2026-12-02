@@ -121,7 +121,7 @@ function Demo() {
             title={baseStatus?.configured ? "" : "没有配置真实底座（AGENT_ADAPTER_URL）"}
             onClick={() => {
               setBase("real");
-              if (!["F1", "F6"].includes(scenario)) setScenario("F1");
+              if (!(baseStatus?.scenarios ?? []).some((s) => s.id === scenario)) setScenario("F1");
             }}
           >
             真实底座（大营销）
@@ -129,6 +129,7 @@ function Demo() {
           {base === "real" && baseStatus?.health && (
             <span className="muted">
               MySQL {baseStatus.health.baseMysql ? "✓" : "✗"} · Redis {baseStatus.health.redis ? "✓" : "✗"} · ES {baseStatus.health.es ? "✓" : "✗"} · 发奖消费者 {baseStatus.health.sendAwardConsumers}
+              {baseStatus.health.decisionLog?.enabled && ` · 日志决策 ${baseStatus.health.decisionLog.indexed} 条`}
             </span>
           )}
           {base === "real" && baseStatus?.error && <span className="err">{baseStatus.error}</span>}
@@ -146,7 +147,9 @@ function Demo() {
             <input type="checkbox" checked={distractor} onChange={(e) => setDistractor(e.target.checked)} /> 干扰版（同时注入一个无关异常，看 Agent 会不会抓错重点）
           </label>
         ) : (
-          <p className="muted">在大营销上真实地充值、抽奖、制造故障（约 10 秒）。F1 给发奖队列临时下发拒收策略，底座不开发布确认，消息丢了任务表却记成已发送。</p>
+          <p className="muted">
+            在大营销上真实地充值、抽奖、制造故障（约 10 秒）。{baseStatus?.scenarios?.find((s) => s.id === scenario)?.how ?? ""}
+          </p>
         )}
         <button
           className="primary"

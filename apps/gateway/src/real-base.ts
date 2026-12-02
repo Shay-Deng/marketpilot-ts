@@ -17,7 +17,7 @@ export interface RealBaseDeps {
 }
 
 const InjectBody = z.object({
-  scenario: z.enum(["F1", "F6"]),
+  scenario: z.enum(["F1", "F2", "F4", "F6"]),
   seed: z.number().int().min(1).max(1_000_000).optional(),
 });
 
@@ -28,7 +28,17 @@ const ApproveBody = z.object({
 
 const SCENARIO_TITLES: Record<string, string> = {
   F1: "发奖消息丢失（MQ 拒收，任务表却标记已发送）",
+  F2: "Redis 库存被手工改成 0（数据库还有货）",
+  F4: "规则树接错（扣了库存却发兜底奖品）",
   F6: "黑名单接管（预期结果，不是故障）",
+};
+
+// 注入手段（演示页展示）：全部是在大营销上真实制造的
+const SCENARIO_HOW: Record<string, string> = {
+  F1: "给发奖队列临时下发拒收策略，底座不开发布确认，消息丢了任务表却记成已发送。",
+  F2: "把随机积分的 Redis 库存直接 SET 成 0，再让用户抽奖：抽中它时库存扣减失败、走兜底。下一次注入前自动恢复原值。",
+  F4: "给主规则树加一条「库存扣减成功 → 兜底」的连线并清掉底座的规则树缓存。下一次注入前自动删掉这条连线。",
+  F6: "把目标用户加进策略的黑名单规则，再让他抽奖。",
 };
 
 export function registerRealBase(
@@ -56,7 +66,11 @@ export function registerRealBase(
   app.get("/base/status", async () => {
     if (!ops) return { configured: false };
     try {
-      return { configured: true, scenarios: Object.entries(SCENARIO_TITLES).map(([id, title]) => ({ id, title })), health: await ops.health() };
+      return {
+        configured: true,
+        scenarios: Object.entries(SCENARIO_TITLES).map(([id, title]) => ({ id, title, how: SCENARIO_HOW[id] })),
+        health: await ops.health(),
+      };
     } catch (err) {
       return { configured: true, error: err instanceof Error ? err.message : String(err) };
     }
@@ -72,6 +86,17 @@ export function registerRealBase(
     try {
       const r = await ops.inject(body.data.scenario, seed);
       return { ...r, seed, title: SCENARIO_TITLES[r.scenario] ?? r.scenario, base: "big-market" };
+    } catch (err) {
+      return portFail(reply, err);
+    }
+  });
+
+  // 恢复注入改过的底座状态
+  app.post("/base/reset", async (req, reply) => {
+    if (!ops) return d.fail(reply, 404, "没有配置真实底座（AGENT_ADAPTER_URL）");
+    if (await d.rateLimited(req, reply, "inject")) return reply;
+    try {
+      return await ops.reset();
     } catch (err) {
       return portFail(reply, err);
     }

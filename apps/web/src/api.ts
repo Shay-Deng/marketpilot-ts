@@ -53,8 +53,16 @@ export interface Injected {
 
 export interface BaseStatus {
   configured: boolean;
-  scenarios?: Scenario[];
-  health?: { baseMysql: boolean; ownMysql: boolean; redis: boolean; es: boolean; sendAwardConsumers: number; injectEnabled: boolean };
+  scenarios?: (Scenario & { how?: string })[];
+  health?: {
+    baseMysql: boolean;
+    ownMysql: boolean;
+    redis: boolean;
+    es: boolean;
+    sendAwardConsumers: number;
+    injectEnabled: boolean;
+    decisionLog?: { enabled: boolean; indexed: number; lastIndexedAt: string; error: string };
+  };
   error?: string;
 }
 

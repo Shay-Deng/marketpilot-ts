@@ -40,6 +40,10 @@ export const AdapterHealth = z.object({
   es: z.boolean(),
   sendAwardConsumers: z.number(),
   injectEnabled: z.boolean(),
+  // 底座日志决策索引（S3/S4 的真实决策来源）；老版本 agent-adapter 没有这个字段
+  decisionLog: z
+    .object({ enabled: z.boolean(), indexed: z.number(), lastIndexedAt: z.string(), error: z.string() })
+    .optional(),
 });
 export type AdapterHealth = z.infer<typeof AdapterHealth>;
 
@@ -68,6 +72,11 @@ export class BigMarketOps {
   // 注入要在真实底座上抽几十次奖，放宽超时
   async inject(scenario: string, seed: number): Promise<InjectResult> {
     return InjectResult.parse(await this.client.request("POST", "/agent/v1/inject", { scenario, seed }, 120_000));
+  }
+
+  // 恢复注入改过的底座状态（Redis 库存、规则树连线）
+  async reset(): Promise<{ restored: number }> {
+    return z.object({ restored: z.number() }).parse(await this.client.request("POST", "/agent/v1/inject/reset", {}));
   }
 
   async health(): Promise<AdapterHealth> {

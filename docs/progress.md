@@ -307,7 +307,7 @@ Claude 定的实现方式（附原因）：
   - 读端口 14 个方法 `POST /agent/v1/read/{method}`，入参出参与 `contracts` 一致；S2 明细先查 ES，再并上 MySQL 最近 2 分钟的变更（ES 不可用时退回只查 MySQL）
   - ES：`GET /agent/v1/es/raffle-orders`（按用户 / 活动 / 状态 / 时段过滤的明细）、`GET /agent/v1/es/raffle-stats`（总量、状态分布、按时段直方图、活动参与单数，并标出 ES 同步到哪一刻；桶数上限 500）
   - **命令网关** `POST /agent/v1/commands`，唯一开放的写命令 `REISSUE_AWARD`。顺序：白名单 → 参数 → 幂等表（同键同参重放返回第一次结果，同键异参拒绝）→ 中奖记录存在且未到账（已到账直接 ALREADY_DONE）→ 待发放表（风控优先）→ **验票**（HMAC 票据绑定 payload 哈希、类型、幂等键、过期时间，一票一用）→ **健康门禁**（发奖队列有消费者 + 最近 5 分钟发奖成功率 ≥ 99%）→ 落幂等行 + 作废票据（同事务）→ 按底座消息格式投递到 `send_award`，由底座自己的发奖消费者走 AwardService → 最多等 8 秒回读中奖记录。所有提交都写审计表 `agent_command_audit`
-  - 故障注入器 `POST /agent/v1/inject`（只在 `AGENT_INJECT_ENABLED=true` 的测试环境可用）：F1、F6
+  - 故障注入器 `POST /agent/v1/inject`（只在 `AGENT_INJECT_ENABLED=true` 的测试环境可用）：F1、F2、F4、F6；`POST /agent/v1/inject/reset` 恢复注入改过的底座状态
 - **TS `packages/adapter-big-market`**：读端口 REST 客户端（返回值过 zod 契约，不符就当 TRANSIENT，不把半截数据交给模型）、命令端口客户端、审批票据签发（与 Java 侧逐字节一致，两边用同一组固定向量对拍）、运营接口客户端
 - **worker**：配置了 `AGENT_ADAPTER_URL` 后，没带数据集的 run 走真实底座
 - **报告里的可执行动作**：`AWARD_TASK_STUCK` 的建议动作改成 `REISSUE_AWARD`，由代码按断点那笔订单绑定参数（用户、活动、订单、奖品）和业务幂等键 `reissue:{订单}:{奖品}`，模型不参与
@@ -321,7 +321,7 @@ Claude 定的实现方式（附原因）：
 - 浏览器里走了一遍：真实底座注入 → 排查 → 审批卡批准 → 显示已到账；运营统计页有数据
 
 ### 偏离设计（附原因）
-- **S3 责任链 / S4 规则树的决策是推断的，不是读日志**：底座不记录责任链和规则树的决策过程。S3 按"用户在黑名单规则里 → BLACKLIST；在本项目风险名单 → RISK_LIST；已抽次数达到权重档位 → WEIGHT；否则 DEFAULT"推断，S4 按奖品所挂的规则树推断路径。代码注释和返回值里都标了"推断"
+- **S3 责任链 / S4 规则树的决策是推断的，不是读日志**（下一节改成了优先读底座应用日志）：底座不记录责任链和规则树的决策过程。S3 按"用户在黑名单规则里 → BLACKLIST；在本项目风险名单 → RISK_LIST；已抽次数达到权重档位 → WEIGHT；否则 DEFAULT"推断，S4 按奖品所挂的规则树推断路径。代码注释和返回值里都标了"推断"
 - **S7 发奖任务的状态取中奖记录的状态**：底座 task 表的 completed 只表示"MQ 已发出"，不代表到账；这里以 user_award_record.award_state 为准（completed → COMPLETED，task.state=fail → FAIL，其余 CREATE）
 - **S8 入账只能看到中奖记录**：底座没有独立的入账流水，S8 用 completed 的中奖记录代替，金额填 0
 - **补发不直接调 AwardService，而是往底座的发奖队列投一条同格式消息**：agent-adapter 是独立进程，不能调底座进程内的领域服务；投消息后由底座自己的消费者走 AwardService，效果相同，状态机和条件更新都是底座原有的
@@ -339,7 +339,7 @@ Claude 定的实现方式（附原因）：
 6. **签到返利对应的活动 100401 已过期**，返利消息消费失败后无限重回队列，会堵住 send_rebate 队列
 
 ### 已自行决定
-- 真实底座只支持注入 F1、F6；其余场景继续用仿真底座（它们需要改 Redis 库存、规则树等，风险大、恢复麻烦）
+- 真实底座只支持注入 F1、F6；其余场景继续用仿真底座（它们需要改 Redis 库存、规则树等，风险大、恢复麻烦）——**已被下一节取代：F2、F4 也做了**
 - 一个错误请求不能占住幂等键：只有真正执行了的命令才写幂等表，拒绝、试执行、已到账只写审计表（自测时发现原实现有这个问题，已修）
 - 审批人名字由演示页输入，绑定进票据；没有做账号体系
 
@@ -347,7 +347,54 @@ Claude 定的实现方式（附原因）：
 - 服务器上底座怎么跑：建议底座应用也进 docker compose（用 `-D` 参数指向容器内的中间件），镜像只在私有服务器上从你本机的底座 jar 构建，不进任何公开仓库。等你给真实模型的 key 后一起做 M8
 - 演示环境要不要把"重置底座数据"做成一个按钮（现在反复注入会积累测试用户，不影响结果，只影响统计页的数字）
 
-### 怎么验收
+## 真实底座补上 F2、F4（2026-12-02，已完成；M8 仍暂停）
+
+你的决定：F7 风险名单、F8 待发放属于风控中台，不归我们开发，继续用仿真底座；F2、F4 在真实底座上做。
+
+### 已完成
+- **底座日志决策索引**（agent-adapter `decision/DecisionLogIndexer` + `DrawLogParser`）：底座不落决策表，但每次抽奖都会在应用日志里打出「创建订单 → 责任链结果 → 候选奖品 → 规则树每个节点的结果码 → 最终奖品」，同一次抽奖在同一个请求线程里。agent-adapter 每秒只读跟踪 `BASE_LOG_PATH`（底座的 `log_info.log`），按线程拼成一条决策写进自己的库 `agent_draw_decision`；读进度存 `agent_log_offset`（文件 inode 变了或变短视为轮转，从头读）。`/agent/v1/health` 多了 `decisionLog`
+- **读端口用上真实决策**：
+  - S3 责任链：节点、是否接管、接管给的奖品都取日志（权重接管也照实报：底座权重档位命中后直接返回，不进规则树）
+  - S4 规则树：路径（`树 id.节点`）、候选奖品、最终奖品、是否扣了库存都取日志；兜底原因由代码判：次数锁 TAKE_OVER → QUOTA_LOCK，库存节点 ALLOW（扣减失败）→ STOCK_EMPTY，都不是 → null（S4 断点）
+  - S6 中奖记录的 isFallback 也按日志判
+  - 同时段聚合 S3/S4/S5 有了真实口径（S5：库存检查失败走兜底、而数据库里该奖品仍有剩余的用户）
+  - 没有日志记录的老订单仍按原来的方式推断
+- **getActivityConfig 返回策略下全部规则树**：契约只有一棵树，这里把几棵树合并成一张图（节点 id 带树 id，根取中奖概率最高的奖品所用的树），静态检查能看到每一棵树
+- **算子 `checkRuleTree` 新增 LOCK_PASS_TO_FALLBACK**（先写的测试）：次数锁放行（已解锁）后直接连到兜底。真实底座的种子数据 tree_lock_3 就是这样，这次被静态检查抓出来了
+- **F2 Redis 库存被手工改小**：把随机积分（101，中奖概率 79%）的 Redis 库存 SET 成 0，数据库仍剩 9982 → 目标用户连抽 3 次、6 个背景用户各抽 2 次。抽中 101 的都库存扣减失败、走兜底。运维事件记 REDIS_STOCK_MANUAL_EDIT
+- **F4 规则树接错**：给主规则树 tree_luck_award 加一条 `rule_stock -[TAKE_OVER]-> rule_luck_award` 并删掉底座的规则树缓存 `rule_tree_vo_key_tree_luck_award` → 扣了库存却发兜底。目标用户优先选「抽中的是 102~108、结果拿到兜底」的那个，现象最直观。配置变更和运维事件都记
+- **撤销**：F2/F4 改之前先写 `agent_inject_undo`，下一次注入前（或调 reset）自动恢复。Redis 库存恢复成改之前的**准确值**，不能随手改个大数：底座每扣一次库存会用扣减后的剩余值 SETNX 一个位锁，改大会撞上已有的锁。恢复本身也记一条运维事件 / 配置变更
+- gateway `/base/inject` 支持 F2/F4，新增 `/base/reset`；演示页按场景显示注入手段、显示日志决策条数；验收脚本跑全部真实场景并在最后恢复底座
+
+### 验收（Claude 自测结果）
+- `pnpm lint`、`pnpm typecheck`、`pnpm test` 全绿；`pnpm eval:quick` 门禁通过（仿真底座不受影响）；`mvn test` 新增 3 个日志解析用例通过
+- `node scripts/accept-real-base.mjs http://127.0.0.1:3000 "" 2`：F1 2/2、**F2 2/2（S5 / STOCK_MISMATCH，置信度高：断点 + 同时段 21 名用户 + 断点前的手工改库存）**、**F4 2/2（S4 / TREE_MISWIRED，置信度高：断点 + 规则树静态检查 + 断点前的配置变更）**、F6 2/2；F1 补发审批链路照旧通过；最后底座恢复（Redis 库存回到原值，规则树连线删掉）
+
+### 偏离设计（附原因）
+- **S3/S4 的真实决策来自解析底座应用日志**：design 里决策日志是底座的表，大营销没有。按约束不改底座，只能只读跟踪它的日志文件。代价：依赖日志格式（底座改日志文案就要改解析器，有单测兜着）；部署时要把底座日志目录只读挂给 agent-adapter；日志轮转那一瞬间可能丢一秒内的几行（丢了就退回推断）
+- **日志时间的时区单独配置**（`BASE_LOG_ZONE`，默认取 agent-adapter 自己的时区）：自测时发现底座 JVM 用机器时区打日志，而数据库存的是上海时间，两者差了 13 小时，变更关联因此失效。入库时统一换成数据库的墙上时间
+- **规则树合并成一张图**：契约 `ruleTree` 只有一棵树，真实策略有 4 棵。没有改契约，用「树 id.节点」做节点 id 合并
+- **F4 的变更关联会带上更早的黑名单变更**：配置类故障不限回看时间、取最近 3 条，演练过 F6 后黑名单变更也会被列为 L4。不影响结论，没有为此改关联规则
+
+### 已自行决定
+- F2 改的是随机积分（101）而不是 102~104：101 的中奖概率 79%，抽 3 次几乎必中；102~104 合计 9%，而新用户抽满 10 次就进权重档位、不再走规则树，命中不稳定
+- F4 用注入的连线，没有直接拿种子缺陷 tree_lock_3 做场景：105 的中奖概率 3%，还要先抽满 3 次解锁，演示时等不起。种子缺陷照样会被静态检查一起报出来
+
+### 待你决定
+- 无新增。另外发现本机没有 xxl-job，底座「Redis 扣减 → 数据库库存」的写回任务不跑，所以数据库剩余一直比 Redis 大（读端口按位锁数核对，不会误报）。部署时要不要把 xxl-job 也起起来，等 M8 一起定
+
+### 怎么验收（真实底座全部场景）
+```bash
+# 1)、2) 同上一节起底座中间件和底座应用；底座日志在启动目录的 data/log/log_info.log
+# 3) 起 agent-adapter 时多给一个 BASE_LOG_PATH（同机部署不用配 BASE_LOG_ZONE）
+cd java/agent-adapter && mvn -q package -DskipTests && AGENT_INJECT_ENABLED=true AGENT_ADAPTER_TOKEN=dev-agent-token AGENT_TICKET_SECRET=dev-ticket-secret BASE_LOG_PATH=<底座启动目录>/data/log/log_info.log java -jar target/agent-adapter.jar
+# 4) 健康检查里 decisionLog.enabled=true、indexed>0
+curl -s -H 'X-Agent-Token: dev-agent-token' http://127.0.0.1:8099/agent/v1/health
+# 5) 验收脚本：期望全部 ✅，最后一行「结论准确率：F1 2/2 · F2 2/2 · F4 2/2 · F6 2/2」
+node scripts/accept-real-base.mjs http://127.0.0.1:3000 "" 2
+```
+
+### 怎么验收（上一节：F1、F6）
 ```bash
 # 1) 起底座中间件（第一次会初始化库）
 BIG_MARKET_HOME=~/Downloads/business-base/big-market docker compose -f java/base-env/docker-compose.yml up -d
@@ -356,6 +403,6 @@ BIG_MARKET_HOME=~/Downloads/business-base/big-market java/base-env/run-base.sh
 # 3) 起 agent-adapter（端口 8099）
 cd java/agent-adapter && mvn -q package -DskipTests && AGENT_INJECT_ENABLED=true AGENT_ADAPTER_TOKEN=dev-agent-token AGENT_TICKET_SECRET=dev-ticket-secret java -jar target/agent-adapter.jar
 # 4) .env 里配 AGENT_ADAPTER_URL=http://127.0.0.1:8099、AGENT_ADAPTER_TOKEN=dev-agent-token、AGENT_TICKET_SECRET=dev-ticket-secret，然后 pnpm dev
-# 5) 验收脚本：期望全部 ✅，最后一行「结论准确率：F1 2/2 · F6 2/2」
+# 5) 验收脚本：期望全部 ✅（配了 BASE_LOG_PATH 时还会跑 F2、F4，见下一节）
 node scripts/accept-real-base.mjs http://127.0.0.1:3000 "" 2
 ```

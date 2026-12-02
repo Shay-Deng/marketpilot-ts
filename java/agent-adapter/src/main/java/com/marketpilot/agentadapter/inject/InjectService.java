@@ -6,6 +6,7 @@ import com.marketpilot.agentadapter.base.BaseDb;
 import com.marketpilot.agentadapter.base.OwnDb;
 import com.marketpilot.agentadapter.config.AdapterProperties;
 import com.marketpilot.agentadapter.config.ApiException;
+import com.marketpilot.agentadapter.decision.DecisionLogIndexer;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import java.net.URI;
@@ -26,6 +27,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -34,7 +36,11 @@ import org.springframework.stereotype.Service;
 // 这一步会把注入用户的几行记录时间往前平移，否则要真等 5 分钟才过 S7 的时限。
 //   F1 发奖消息丢失：给 send_award 队列临时下发 max-length=0 + reject-publish 策略 → 用户抽奖 → 底座投递被拒收，
 //      但它不开发布确认，任务表照样标成已发送，中奖记录停在 create → 撤销策略。消息丢失是底座真实存在的缺陷，不是造假数据。
+//   F2 Redis 库存被手工改小：把随机积分奖品的 Redis 库存直接 SET 成 0（数据库仍有剩余）→ 用户抽奖，抽中它时库存扣减失败、走兜底
+//   F4 规则树接错：给主规则树加一条"库存扣减成功 → 兜底"的连线并清掉底座的规则树缓存 → 用户抽奖，扣了库存却发兜底奖品
 //   F6 黑名单接管：把目标用户加进策略的黑名单规则 → 抽奖
+// F2 / F4 改的是底座的共享状态，改之前先记撤销记录（agent_inject_undo），下一次注入或 reset 时恢复原样。
+// F2 / F4 需要底座日志索引（BASE_LOG_PATH）：底座不落决策表，候选奖品、规则树走了哪些节点只在日志里
 @Service
 public class InjectService {
     private static final Logger log = LoggerFactory.getLogger(InjectService.class);
@@ -45,26 +51,40 @@ public class InjectService {
     private static final String REJECT_POLICY = "marketpilot-f1-reject";
     // 发放后会回写到账状态的奖品类型（底座 UserCreditRandomAward：条件更新 award_state create → completed）
     private static final String CREDIT_AWARD_KEY = "user_credit_random";
+    // 底座 Constants.RedisKey.RULE_TREE_VO_KEY
+    private static final String TREE_CACHE_KEY = "rule_tree_vo_key_";
     private static final List<String> ORIGINAL_BLACKLIST = List.of("user001", "user002", "user003");
 
     private final AdapterProperties props;
     private final BaseDb base;
     private final OwnDb own;
     private final RabbitTemplate rabbit;
+    private final StringRedisTemplate redis;
+    private final DecisionLogIndexer indexer;
     private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3)).build();
     private JdbcTemplate[] writers;
 
-    public InjectService(AdapterProperties props, BaseDb base, OwnDb own, RabbitTemplate rabbit) {
+    public InjectService(AdapterProperties props, BaseDb base, OwnDb own, RabbitTemplate rabbit, StringRedisTemplate redis, DecisionLogIndexer indexer) {
         this.props = props;
         this.base = base;
         this.own = own;
         this.rabbit = rabbit;
+        this.redis = redis;
+        this.indexer = indexer;
     }
 
     public record Injected(String scenario, String targetUserId, String activityId, String ticketText, Map<String, Object> expected, String reportedAt, Map<String, Object> notes) {}
 
     public synchronized Injected inject(String scenario, long seed) {
         if (!props.inject().enabled()) throw ApiException.denied("故障注入器没有打开（AGENT_INJECT_ENABLED=true 只用于测试环境）");
+        if (!List.of("F1", "F2", "F4", "F6").contains(scenario)) {
+            throw ApiException.invalid("真实底座支持注入 F1（发奖消息丢失）、F2（Redis 库存被改小）、F4（规则树接错）、F6（黑名单接管）；其余场景请用仿真底座");
+        }
+        if (List.of("F2", "F4").contains(scenario) && !indexer.enabled()) {
+            throw ApiException.invalid("F2 / F4 需要底座日志索引：把 BASE_LOG_PATH 指向底座的 log_info.log");
+        }
+        // 上一次注入改过的底座状态先恢复
+        undo();
         Random rnd = new Random(seed);
         String tag = Long.toString(Math.abs(rnd.nextLong()) % 1_000_000L + 1_000_000L, 36);
         String target = "mp_" + tag;
@@ -80,9 +100,162 @@ public class InjectService {
         Map<String, Object> notes = new LinkedHashMap<>();
         return switch (scenario) {
             case "F1" -> f1(target, background, notes);
-            case "F6" -> f6(target, background, notes);
-            default -> throw ApiException.invalid("真实底座目前支持注入 F1（发奖消息丢失）和 F6（黑名单接管）；其余场景请用仿真底座");
+            case "F2" -> f2(target, background, notes);
+            case "F4" -> f4(target, background, notes);
+            default -> f6(target, background, notes);
         };
+    }
+
+    // 恢复注入改过的底座状态；返回恢复了几处
+    public synchronized int reset() {
+        if (!props.inject().enabled()) throw ApiException.denied("故障注入器没有打开（AGENT_INJECT_ENABLED=true 只用于测试环境）");
+        return undo();
+    }
+
+    private int undo() {
+        List<Map<String, Object>> rows = own.jdbc().queryForList("select id, kind, target, original from agent_inject_undo order by id desc");
+        for (Map<String, Object> r : rows) {
+            String target = (String) r.get("target");
+            String original = (String) r.get("original");
+            switch ((String) r.get("kind")) {
+                // 库存要恢复成改之前的准确值：底座扣库存时会用扣减后的值 SETNX 一个位锁，随手改个更大的值会撞上已有的锁
+                case "REDIS_VALUE" -> {
+                    redis.opsForValue().set(target, original);
+                    // 恢复也是一次手工改库存，照实记进运维事件
+                    ops("ev-" + UUID.randomUUID().toString().substring(0, 8), LocalDateTime.now(base.zone()), "REDIS_STOCK_MANUAL_EDIT", "redis:" + target,
+                            "恢复：把 " + target + " 改回 " + original);
+                }
+                case "TREE_LINE" -> {
+                    String[] l = original.split("\\|");
+                    writer(0).update("delete from rule_tree_node_line where tree_id = ? and rule_node_from = ? and rule_limit_value = ? and rule_node_to = ?", target, l[0], l[1], l[2]);
+                    redis.delete(TREE_CACHE_KEY + target);
+                    String summary = "恢复：删除规则树 " + target + " 的连线 " + l[0] + " -[" + l[1] + "]-> " + l[2];
+                    own.jdbc().update("insert into agent_config_change (change_id, activity_id, change_time, summary) values (?, ?, ?, ?)",
+                            "chg-" + UUID.randomUUID().toString().substring(0, 8), ACTIVITY_ID, LocalDateTime.now(base.zone()), summary);
+                    ops("ev-" + UUID.randomUUID().toString().substring(0, 8), LocalDateTime.now(base.zone()), "CONFIG_CHANGE", "rule_tree:" + target, "发布规则树配置：" + summary);
+                }
+                default -> log.warn("未知的撤销记录 {}", r);
+            }
+            own.jdbc().update("delete from agent_inject_undo where id = ?", r.get("id"));
+            log.warn("已恢复注入改动 {} {}", r.get("kind"), target);
+        }
+        return rows.size();
+    }
+
+    private void undoRecord(String kind, String target, String original) {
+        own.jdbc().update("insert into agent_inject_undo (kind, target, original) values (?, ?, ?)", kind, target, original);
+    }
+
+    private Injected f2(String target, List<String> background, Map<String, Object> notes) {
+        long sid = strategyId();
+        int awardId = creditAwardId(sid);
+        String key = "strategy_award_count_key_" + sid + "_" + awardId;
+        String original = redis.opsForValue().get(key);
+        if (original == null) throw new IllegalStateException("奖品 " + awardId + " 在 Redis 里没有库存 key（活动没装配？）");
+        Integer dbSurplus = base.config().queryForObject("select award_count_surplus from strategy_award where strategy_id = ? and award_id = ?", Integer.class, sid, awardId);
+        String title = base.config().queryForObject("select award_title from strategy_award where strategy_id = ? and award_id = ?", String.class, sid, awardId);
+        // 先记撤销记录再改
+        undoRecord("REDIS_VALUE", key, original);
+        LocalDateTime at = LocalDateTime.now(base.zone());
+        redis.opsForValue().set(key, "0");
+        ops("ev-" + UUID.randomUUID().toString().substring(0, 8), at, "REDIS_STOCK_MANUAL_EDIT", "redis:" + key,
+                "手工把奖品 " + awardId + "（" + title + "）的 Redis 库存从 " + original + " 改成 0，数据库剩余 " + dbSurplus);
+        sleep(200);
+
+        // 目标用户连抽 3 次，其他用户各抽 2 次；抽中这个奖品的都会库存扣减失败、走兜底
+        for (int i = 0; i < 3; i++) draw(target);
+        for (String u : background) {
+            draw(u);
+            draw(u);
+        }
+        List<Map<String, Object>> ds = awaitDecisions(target, 3);
+        // 目标用户一次都没抽中它（概率很低）就再抽几次（不超过权重门槛 10 次）
+        for (int i = 0; i < 4 && ds.stream().noneMatch(d -> stockFailed(d, awardId)); i++) {
+            draw(target);
+            ds = awaitDecisions(target, 4 + i);
+        }
+        if (ds.stream().noneMatch(d -> stockFailed(d, awardId))) throw new IllegalStateException("目标用户没有抽中奖品 " + awardId + "，换个 seed 重试");
+        notes.put("redisKey", key);
+        notes.put("redisBefore", original);
+        notes.put("dbSurplus", dbSurplus);
+        notes.put("targetDecisions", ds.stream().map(d -> d.get("candidate_award_id") + "→" + d.get("award_id") + " [" + d.get("tree_path") + "]").toList());
+        return new Injected("F2", target, String.valueOf(ACTIVITY_ID),
+                "用户 " + target + " 反馈：刚才在活动 " + ACTIVITY_ID + " 连抽了几次，拿到的都是保底的随机积分，感觉不对劲，请帮忙查一下。",
+                Map.of("verdict", "ROOT_CAUSE_FOUND", "stage", "S5", "code", "STOCK_MISMATCH", "keyEvidence", List.of("BREAK", "STAGE_STATS", "CHANGE")),
+                Instant.now().toString(), notes);
+    }
+
+    private Injected f4(String target, List<String> background, Map<String, Object> notes) {
+        long sid = strategyId();
+        int creditAward = creditAwardId(sid);
+        // 主规则树：随机积分（中奖概率最高）用的那棵
+        String tree = base.config().queryForObject("select rule_models from strategy_award where strategy_id = ? and award_id = ?", String.class, sid, creditAward);
+        Integer exists = writer(0).queryForObject(
+                "select count(*) from rule_tree_node_line where tree_id = ? and rule_node_from = 'rule_stock' and rule_limit_value = 'TAKE_OVER'", Integer.class, tree);
+        if (exists != null && exists > 0) throw new IllegalStateException("规则树 " + tree + " 的库存节点已经有 TAKE_OVER 连线，先恢复再注入");
+        undoRecord("TREE_LINE", tree, "rule_stock|TAKE_OVER|rule_luck_award");
+        LocalDateTime at = LocalDateTime.now(base.zone());
+        writer(0).update("insert into rule_tree_node_line (tree_id, rule_node_from, rule_node_to, rule_limit_type, rule_limit_value) values (?, 'rule_stock', 'rule_luck_award', 'EQUAL', 'TAKE_OVER')", tree);
+        // 底座把规则树缓存在 Redis，不清缓存改动不生效
+        redis.delete(TREE_CACHE_KEY + tree);
+        String summary = "规则树 " + tree + " 新增连线 rule_stock -[TAKE_OVER]-> rule_luck_award";
+        own.jdbc().update("insert into agent_config_change (change_id, activity_id, change_time, summary) values (?, ?, ?, ?)",
+                "chg-" + UUID.randomUUID().toString().substring(0, 8), ACTIVITY_ID, at, summary + "（规则配置发布）");
+        ops("ev-" + UUID.randomUUID().toString().substring(0, 8), at, "CONFIG_CHANGE", "rule_tree:" + tree, "发布规则树配置：" + summary);
+        sleep(200);
+
+        List<String> users = new ArrayList<>();
+        users.add(target);
+        users.addAll(background);
+        for (int i = 0; i < 3; i++) draw(target);
+        for (String u : background) draw(u);
+        // 目标用户：优先选一个抽中了非随机积分奖品、却因为接错的连线拿到兜底的用户，现象最直观
+        String chosen = null;
+        String fallbackChoice = null;
+        for (String u : users) {
+            for (Map<String, Object> d : awaitDecisions(u, u.equals(target) ? 3 : 1)) {
+                if (!miswired(d)) continue;
+                if (fallbackChoice == null) fallbackChoice = u;
+                if (chosen == null && ((Number) d.get("candidate_award_id")).intValue() != creditAward) chosen = u;
+            }
+        }
+        if (chosen == null) chosen = fallbackChoice;
+        if (chosen == null) throw new IllegalStateException("没有用户走到接错的连线，换个 seed 重试");
+        notes.put("tree", tree);
+        notes.put("change", summary);
+        notes.put("targetDecisions", awaitDecisions(chosen, 1).stream().map(d -> d.get("candidate_award_id") + "→" + d.get("award_id") + " [" + d.get("tree_path") + "]").toList());
+        return new Injected("F4", chosen, String.valueOf(ACTIVITY_ID),
+                "用户 " + chosen + " 反馈：刚才在活动 " + ACTIVITY_ID + " 抽奖，页面提示中奖了，结果到手的只是保底的随机积分，请帮忙查一下。",
+                Map.of("verdict", "ROOT_CAUSE_FOUND", "stage", "S4", "code", "TREE_MISWIRED", "keyEvidence", List.of("BREAK", "CONFIG_DEFECT", "CHANGE")),
+                Instant.now().toString(), notes);
+    }
+
+    // 库存扣减失败（rule_stock 放行）且候选是指定奖品
+    private static boolean stockFailed(Map<String, Object> d, int awardId) {
+        Object c = d.get("candidate_award_id");
+        return c != null && ((Number) c).intValue() == awardId && String.valueOf(d.get("tree_path")).contains("rule_stock:0000");
+    }
+
+    // 库存扣减成功后却走到了兜底节点
+    private static boolean miswired(Map<String, Object> d) {
+        String p = String.valueOf(d.get("tree_path"));
+        return d.get("candidate_award_id") != null && p.contains("rule_stock:0001") && p.contains("rule_luck_award");
+    }
+
+    // 等日志索引追上：用户至少有 n 条决策
+    private List<Map<String, Object>> awaitDecisions(String userId, int n) {
+        List<Map<String, Object>> ds = List.of();
+        for (int i = 0; i < 40; i++) {
+            ds = own.jdbc().queryForList("select * from agent_draw_decision where user_id = ? and activity_id = ? order by draw_time", userId, ACTIVITY_ID);
+            if (ds.size() >= n) return ds;
+            sleep(250);
+        }
+        throw new IllegalStateException("底座日志索引 10 秒内没有追上用户 " + userId + " 的抽奖（检查 BASE_LOG_PATH 和 /agent/v1/health 的 decisionLog）");
+    }
+
+    private int creditAwardId(long sid) {
+        for (Map.Entry<Integer, String> e : awardKeys(sid).entrySet()) if (CREDIT_AWARD_KEY.equals(e.getValue())) return e.getKey();
+        throw new IllegalStateException("策略 " + sid + " 没有随机积分奖品");
     }
 
     private Injected f1(String target, List<String> background, Map<String, Object> notes) {

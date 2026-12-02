@@ -18,4 +18,10 @@ public class InjectController {
     public InjectService.Injected inject(@RequestBody JsonNode body) {
         return svc.inject(body.path("scenario").asText(), body.path("seed").asLong(System.currentTimeMillis()));
     }
+
+    // 恢复注入改过的底座状态（Redis 库存、规则树连线）；下一次注入前也会自动恢复
+    @PostMapping("/agent/v1/inject/reset")
+    public java.util.Map<String, Object> reset() {
+        return java.util.Map.of("restored", svc.reset());
+    }
 }
