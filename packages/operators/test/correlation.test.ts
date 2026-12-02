@@ -88,4 +88,21 @@ describe("变更关联 → L4（时间早于断点、类型和故障码相关）
   it("没有相关故障码时返回空", () => {
     expect(correlateChanges("LEDGER_MISSING", AT("10:00:03"), events, [])).toEqual([]);
   });
+
+  it("运行时故障只看断点前 60 分钟内的事件，并且只取离断点最近的 3 条", () => {
+    const many = [
+      ev("old", "DEPLOY", AT("08:30:00")),
+      ev("d1", "DEPLOY", AT("09:20:00")),
+      ev("d2", "DEPLOY", AT("09:40:00")),
+      ev("d3", "CONSUMER_OFFLINE", AT("09:50:00")),
+      ev("d4", "DEPLOY", AT("09:58:00")),
+    ];
+    // 08:30 超出 60 分钟；剩下 4 条取最近 3 条，按时间先后返回
+    expect(correlateChanges("AWARD_TASK_STUCK", AT("10:00:05"), many, []).map((c) => c.ref)).toEqual(["d2", "d3", "d4"]);
+  });
+
+  it("配置类故障不限回看时间（错配可能是很久以前改的），但同样最多 3 条", () => {
+    const changes = [1, 2, 3, 4].map((i) => ({ changeId: `c${i}`, at: AT(`0${i}:00:00`), summary: "改配置" }));
+    expect(correlateChanges("TREE_MISWIRED", AT("10:00:03"), [], changes).map((c) => c.ref)).toEqual(["c2", "c3", "c4"]);
+  });
 });

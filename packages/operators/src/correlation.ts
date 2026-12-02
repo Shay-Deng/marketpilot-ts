@@ -56,8 +56,30 @@ const CAUSE_EVENTS: Record<string, OpsEventType[]> = {
   TREE_MISWIRED: ["CONFIG_CHANGE"],
 };
 
-// 变更关联（L4）：时间早于断点、类型与故障码相关的运维事件或配置变更
+// 运行时故障（消息、库存）只看断点前这么久内的事件：更早的发布或运维操作已经被后续正常流量证伪，不能当直接原因
+const RUNTIME_LOOKBACK_MIN = 60;
+// 每个断点最多关联几条变更：取离断点最近的。事件多了（例如反复演练）也不会把报告撑爆、稀释证据
+const MAX_CHANGES = 3;
+const RUNTIME_FAULTS = new Set(["AWARD_TASK_STUCK", "STOCK_MISMATCH", "STOCK_SLOT_LOCK_ORPHAN", "STOCK_REDIS_AHEAD"]);
+
+// 变更关联（L4）：时间早于断点、类型与故障码相关的运维事件或配置变更；
+// 运行时故障限定回看窗口，配置类故障不限（错配可能是很久以前改的）；都只保留离断点最近的 MAX_CHANGES 条
 export function correlateChanges(
+  faultCode: string,
+  breakAt: string,
+  events: OpsEvent[],
+  configChanges: ActivityConfigResult["changes"],
+): CorrelatedChange[] {
+  const all = correlateAll(faultCode, breakAt, events, configChanges);
+  const since = RUNTIME_FAULTS.has(faultCode) ? new Date(Date.parse(breakAt) - RUNTIME_LOOKBACK_MIN * 60_000).toISOString() : "";
+  return all
+    .filter((c) => c.at >= since)
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .slice(0, MAX_CHANGES)
+    .sort((a, b) => a.at.localeCompare(b.at));
+}
+
+function correlateAll(
   faultCode: string,
   breakAt: string,
   events: OpsEvent[],

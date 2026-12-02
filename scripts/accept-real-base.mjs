@@ -16,6 +16,7 @@ const bad = (m) => {
   failed++;
   console.log(`❌ ${m}`);
 };
+const check = (cond, good, wrong) => (cond ? ok(good) : bad(wrong));
 
 async function call(method, path, body) {
   const res = await fetch(BASE + path, {
@@ -63,7 +64,7 @@ for (let round = 1; round <= ROUNDS; round++) {
     tally[scenario][1]++;
     if (hit) tally[scenario][0]++;
     const label = `第 ${round} 轮 ${scenario}（${inj.targetUserId}）：${r.verdict ?? run.status} ${r.rootCause ? `${r.rootCause.stage}/${r.rootCause.code}` : ""} · 置信度 ${r.confidence ?? "-"} · ${(run.ms / 1000).toFixed(1)}s`;
-    hit ? ok(label) : bad(`${label}，期望 ${exp.verdict} ${exp.stage ?? ""}`);
+    check(hit, label, `${label}，期望 ${exp.verdict} ${exp.stage ?? ""}`);
 
     if (scenario !== "F1" || !hit) continue;
     const i = (r.actions ?? []).findIndex((a) => a.type === "REISSUE_AWARD" && a.payload);
@@ -72,11 +73,11 @@ for (let round = 1; round <= ROUNDS; round++) {
       continue;
     }
     const preview = await call("POST", `/runs/${run.runId}/actions/${i}/preview`, {});
-    preview.status === "ACCEPTED" ? ok(`试执行通过：${preview.message}`) : bad(`试执行没通过：${preview.status} ${preview.message}`);
+    check(preview.status === "ACCEPTED", `试执行通过：${preview.message}`, `试执行没通过：${preview.status} ${preview.message}`);
     const done = await call("POST", `/runs/${run.runId}/actions/${i}/approve`, { approver: "验收脚本" });
-    done.status === "DONE" ? ok(`批准执行：${done.message}`) : bad(`批准执行：${done.status} ${done.message}`);
+    check(done.status === "DONE", `批准执行：${done.message}`, `批准执行：${done.status} ${done.message}`);
     const again = await call("POST", `/runs/${run.runId}/actions/${i}/approve`, { approver: "验收脚本" });
-    again.status === "ALREADY_DONE" ? ok("重复批准被幂等拦下（ALREADY_DONE）") : bad(`重复批准返回 ${again.status}`);
+    check(again.status === "ALREADY_DONE", "重复批准被幂等拦下（ALREADY_DONE）", `重复批准返回 ${again.status}`);
   }
 }
 
