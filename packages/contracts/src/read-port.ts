@@ -102,6 +102,9 @@ export const TreeDecision = z.object({
   fallbackReason: FallbackReason.nullable(),
   // 这次是否已经扣减了库存
   stockDeducted: z.boolean(),
+  // 按概率抽中的候选奖品（库存检查针对它）
+  candidateAwardId: Id,
+  // 最终发出的奖品：正常为候选奖品，走兜底时为兜底奖品
   awardId: Id,
 });
 export type TreeDecision = z.infer<typeof TreeDecision>;

@@ -1,2 +1,10 @@
-// M0 空壳：只导出包名，供冒烟测试确认包能被加载
-export const PACKAGE_NAME = "@marketpilot/operators";
+// @marketpilot/operators：纯函数算子，没有 IO
+export * from "./snapshot.js";
+export * from "./ontology/schema.js";
+export * from "./invariants.js";
+export * from "./break.js";
+export * from "./timeline.js";
+export * from "./confidence.js";
+export * from "./correlation.js";
+export * from "./window-count.js";
+export * from "./urgency.js";

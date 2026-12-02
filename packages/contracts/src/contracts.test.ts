@@ -81,13 +81,14 @@ const cases: { name: string; schema: z.ZodType; valid: unknown; invalid: unknown
           outcome: "FALLBACK",
           fallbackReason: null,
           stockDeducted: true,
+          candidateAwardId: "102",
           awardId: "101",
         },
       ],
     },
     invalid: {
       dataAsOf: T1,
-      decisions: [{ orderId: "o1", at: T0, path: [], outcome: "FALLBACK", fallbackReason: "BAD_LUCK", stockDeducted: false, awardId: "101" }],
+      decisions: [{ orderId: "o1", at: T0, path: [], outcome: "FALLBACK", fallbackReason: "BAD_LUCK", stockDeducted: false, candidateAwardId: "102", awardId: "101" }],
     },
   },
   {

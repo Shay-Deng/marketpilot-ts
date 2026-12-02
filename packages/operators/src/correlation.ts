@@ -1,0 +1,87 @@
+import type { ActivityConfigResult, OpsEvent, OpsEventType, StageStatsResult } from "@marketpilot/contracts";
+
+// 多源关联算子（plan.md §3 #6 #10）：产出 L3 / L4 证据的判定依据，全部是代码规则
+
+export interface RuleTreeDefect {
+  code: "MISSING_ROOT" | "DANGLING_EDGE" | "STOCK_SUCCESS_TO_FALLBACK";
+  from?: string;
+  to?: string;
+  message: string;
+}
+
+// 规则树静态检查（等同配置校验 V4：库存扣减成功不能连到兜底）
+export function checkRuleTree(tree: ActivityConfigResult["ruleTree"]): RuleTreeDefect[] {
+  const nodes = new Map(tree.nodes.map((n) => [n.id, n.type]));
+  if (!nodes.has(tree.root)) return [{ code: "MISSING_ROOT", message: `根节点 ${tree.root} 不存在` }];
+
+  const defects: RuleTreeDefect[] = [];
+  for (const e of tree.edges) {
+    const fromType = nodes.get(e.from);
+    const toType = nodes.get(e.to);
+    if (!fromType || !toType) {
+      defects.push({ code: "DANGLING_EDGE", from: e.from, to: e.to, message: `连线 ${e.from}→${e.to} 指向不存在的节点` });
+      continue;
+    }
+    // 库存节点 TAKE_OVER 表示库存扣减成功，应发放奖品，不能连到兜底节点
+    if (fromType === "RULE_STOCK" && e.when === "TAKE_OVER" && toType === "RULE_LUCK_AWARD") {
+      defects.push({
+        code: "STOCK_SUCCESS_TO_FALLBACK",
+        from: e.from,
+        to: e.to,
+        message: `库存节点 ${e.from} 扣减成功后连到了兜底节点 ${e.to}`,
+      });
+    }
+  }
+  return defects;
+}
+
+// 同时段同断点聚合：异常用户达到阈值才算多源关联（L3）；只有目标用户自己异常不算
+export function isCorrelatedStageAnomaly(stats: StageStatsResult, minUsers: number): boolean {
+  return stats.anomalousUsers >= Math.max(minUsers, 2);
+}
+
+export interface CorrelatedChange {
+  ref: string;
+  kind: "ops_event" | "config_change";
+  at: string;
+  reason: string;
+}
+
+// 故障码 → 能直接解释它的运维事件类型
+const CAUSE_EVENTS: Record<string, OpsEventType[]> = {
+  AWARD_TASK_STUCK: ["CONSUMER_OFFLINE", "DEPLOY"],
+  STOCK_MISMATCH: ["REDIS_STOCK_MANUAL_EDIT"],
+  STOCK_SLOT_LOCK_ORPHAN: ["REDIS_STOCK_MANUAL_EDIT"],
+  STOCK_REDIS_AHEAD: ["REDIS_STOCK_MANUAL_EDIT"],
+  TREE_MISWIRED: ["CONFIG_CHANGE"],
+};
+
+// 变更关联（L4）：时间早于断点、类型与故障码相关的运维事件或配置变更
+export function correlateChanges(
+  faultCode: string,
+  breakAt: string,
+  events: OpsEvent[],
+  configChanges: ActivityConfigResult["changes"],
+): CorrelatedChange[] {
+  const before = events.filter((e) => e.at < breakAt).sort((a, b) => a.at.localeCompare(b.at));
+
+  // 未装配：活动开放事件之前没有装配事件
+  if (faultCode === "ASSEMBLY_MISSING") {
+    return before
+      .filter((e) => e.type === "ACTIVITY_OPENED")
+      .filter((open) => !before.some((x) => x.type === "ACTIVITY_ASSEMBLED" && x.at <= open.at))
+      .map((e) => ({ ref: e.eventId, kind: "ops_event", at: e.at, reason: `活动在 ${e.at} 开放，开放前没有装配记录` }));
+  }
+
+  const types = CAUSE_EVENTS[faultCode];
+  if (!types) return [];
+  const out: CorrelatedChange[] = before
+    .filter((e) => types.includes(e.type))
+    .map((e) => ({ ref: e.eventId, kind: "ops_event", at: e.at, reason: `${e.type}（${e.target}）发生在断点之前：${e.detail}` }));
+  if (faultCode === "TREE_MISWIRED") {
+    for (const c of configChanges.filter((c) => c.at < breakAt)) {
+      out.push({ ref: c.changeId, kind: "config_change", at: c.at, reason: `配置变更发生在断点之前：${c.summary}` });
+    }
+  }
+  return out;
+}
