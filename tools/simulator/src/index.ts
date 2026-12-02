@@ -1,2 +1,5 @@
-// M0 空壳：只导出包名，供冒烟测试确认包能被加载
-export const PACKAGE_NAME = "@marketpilot/simulator";
+// @marketpilot/simulator：行为模拟器 + 故障注入器（F1–F8 及干扰版）
+export * from "./rng.js";
+export * from "./dataset.js";
+export * from "./generate.js";
+export * from "./pg-store.js";

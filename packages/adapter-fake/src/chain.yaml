@@ -1,0 +1,105 @@
+# 抽奖链路本体（design.md §链路本体；plan.md §3 #5 #7 #8 #16）
+# 本体 = 阶段 + 上下游关系 + 阶段之间必须成立的不变量。
+# 底座加一个环节就加一行；不变量的判定逻辑在 operators/src/invariants.ts 里按 id 实现。
+# 这份是默认实例，adapter 可以提供自己的副本（内容可以相同），worker 启动时注入。
+version: 1
+
+params:
+  # S7：发奖任务创建超过 T 分钟应已完成
+  awardTaskTimeoutMin: 5
+  # S5：Redis 扣减后延迟写回数据库的窗口
+  writebackWindowSec: 60
+  # S6：待发放复核时限之外再给的缓冲
+  holdReviewGraceMin: 10
+
+stages:
+  - id: S1
+    name: 活动账户扣减
+    tools: [getAccountQuota]
+    invariants:
+      - id: S1.deduct_has_order
+        description: 扣了次数 ⇒ 存在一笔抽奖订单
+        faultCode: ORDER_MISSING
+
+  - id: S2
+    name: 抽奖订单
+    tools: [getRaffleOrder]
+    invariants:
+      - id: S2.used_order_has_award
+        description: 订单已使用 ⇒ 存在中奖记录
+        faultCode: AWARD_RECORD_MISSING
+
+  - id: S3
+    name: 责任链
+    tools: [getChainDecision, getRiskListMembership]
+    invariants:
+      - id: S3.takeover_skips_tree
+        description: 责任链接管 ⇒ 不进规则树
+        faultCode: CHAIN_TAKEOVER_LEAK
+        expectedOutcomes:
+          - when: BLACKLIST
+            code: BLACKLIST_TAKEOVER
+            explanation: 该用户在活动黑名单中，抽奖由黑名单规则直接给出兜底奖品，属于预期的业务规则，不是系统故障。
+          - when: RISK_LIST
+            code: RISK_LIST_TAKEOVER
+            explanation: 该用户命中活动风险名单，抽奖由风险名单规则直接给出兜底奖品，属于风控策略的预期结果，不是系统故障。
+
+  - id: S4
+    name: 规则树
+    tools: [getTreeDecision, getActivityConfig]
+    invariants:
+      - id: S4.fallback_has_reason
+        description: 走到兜底 ⇒ 有可解释原因（次数不足或售罄）
+        faultCode: TREE_MISWIRED
+        expectedOutcomes:
+          - when: QUOTA_LOCK
+            code: QUOTA_LOCK_FALLBACK
+            explanation: 该用户的抽奖次数尚未达到解锁门槛，按活动规则这次抽奖走了兜底奖品，兜底奖品已正常发放，属于活动规则的预期结果。
+          - when: STOCK_EMPTY
+            code: SOLD_OUT_FALLBACK
+            explanation: 用户抽中的奖品当时已经售罄，按活动规则发放了兜底奖品，兜底奖品已正常到账，属于预期结果。
+
+  - id: S5
+    name: 库存
+    tools: [getStockSnapshot, getAssemblyStatus]
+    invariants:
+      - id: S5.assembled
+        description: 活动已开放 ⇒ 策略已装配（Redis 里有库存 key）
+        faultCode: ASSEMBLY_MISSING
+      - id: S5.redis_le_db
+        description: Redis 剩余 ≤ 数据库剩余
+        faultCode: STOCK_REDIS_AHEAD
+      - id: S5.redis_decrease_eq_deduct_log
+        description: 写回窗口之外，Redis 库存减少量 = 抽奖扣减流水条数
+        faultCode: STOCK_MISMATCH
+      - id: S5.slot_lock_has_order
+        description: 每个库存位锁都对应一笔已提交的订单
+        faultCode: STOCK_SLOT_LOCK_ORPHAN
+
+  - id: S6
+    name: 中奖记录
+    tools: [getAwardRecord, getAwardHold]
+    invariants:
+      - id: S6.award_has_task
+        description: 中奖 ⇒ 存在发奖任务
+        faultCode: AWARD_TASK_MISSING
+        expectedOutcomes:
+          - when: AWARD_HOLD
+            code: AWARD_ON_HOLD
+            explanation: 用户抽中的是高价值奖品，按规则先进入待发放复核，目前仍在复核时限内，复核通过后会自动发放，不是系统故障。
+
+  - id: S7
+    name: 发奖任务
+    tools: [getAwardTask]
+    invariants:
+      - id: S7.task_completes_within_T
+        description: 发奖任务创建超过 T 分钟 ⇒ 应已完成
+        faultCode: AWARD_TASK_STUCK
+
+  - id: S8
+    name: 发奖结果
+    tools: [getRewardLedger]
+    invariants:
+      - id: S8.completed_task_has_ledger
+        description: 发奖任务已完成 ⇒ 存在入账记录
+        faultCode: LEDGER_MISSING

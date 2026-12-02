@@ -152,3 +152,29 @@
 
 - **contracts 新增 `PortError` 和 `ToolError.terminal`**：前者让适配器能明确区分"查无此数据"和"查询失败"（设计要求区分）；后者让图节点知道循环检测第二次触发、预算耗尽时应当终止
 - **`AnyTool` 用了 `any`**（单行关闭 lint 规则）：注册表要擦除每个工具各自的参数类型，参数在第 1 步用 zod 校验后才传给 `execute`
+
+---
+
+## M4 仿真底座与故障注入器（2026-12-02，已完成）
+
+对应章节：§评测/RCA 故障注入集、§仿真流量/五个仿真组件、§业务规模假设；plan.md M4、§3 #18 #19。
+
+### 已完成
+
+- `tools/simulator`
+  - `generateDataset({ scenario, seed, users, distractor })`：确定性生成（mulberry32），同一个 seed 输出逐字节相同
+  - 做法：先生成所有用户的抽奖意图，再按时间顺序逐笔"执行"大营销链路：扣次数 → 下单 → 责任链 → 规则树（次数锁 / 库存 / 兜底）→ 扣 Redis 库存与库存位锁 → 中奖记录 → 高价值奖品进待发放复核 → 发奖任务 → 入账
+  - 故障以"某时刻改变系统状态"的方式注入，所以同样影响背景用户：F1 消费者 09:58 下线、F2 09:55 人工把 Redis 库存改成 0、F4 09:50 规则树连线发布错误、F5 活动未装配就开放；F3/F6/F7/F8 只作用于目标用户（次数锁、黑名单、风险名单、高价值复核）
+  - 干扰版：别的奖品（104）上的残留库存位锁、断点之后的人工改库存事件和一次无关的配置变更
+  - 标准答案：verdict、阶段、故障码、关键证据类型（BREAK / EXPECTED_OUTCOME / STAGE_STATS / CHANGE / CONFIG_DEFECT），评测按它算准确率和证据覆盖率
+  - CLI：`pnpm sim gen --scenario F1 --users 200 --seed 42 [--distractor] [--save] [--full]`，默认打印 `{ datasetId, targetUserId, activityId, ticketText, expected }`
+  - `PgFakeStore`：Postgres `fake_base.dataset` 表，按 datasetId 存整份数据集（JSONB），带按时长清理
+- `packages/adapter-fake`：`FakeReadPort` 在数据集上实现 14 个读端口方法（活动不存在 → `PortError(NOT_FOUND)`，按用户和时间窗过滤，去掉内部 userId 字段）；`getStageStats` 每个阶段有固定的"异常"口径；附带一份链路本体 YAML（`loadOntologyYaml()`）
+- 对拍测试：F1–F8 × 普通版 / 干扰版共 16 个用例，经读端口拼出快照后跑 `findFirstBreak`，断点和标准答案全部一致；根因场景都能拿到 L3（同时段同断点 ≥ 3 人或规则树缺陷）和 L4（断点之前的相关运维事件或配置变更）
+
+### 偏离设计（附原因）
+
+- **场景定义用 TS 而不是 `scenarios/F1..F8.yaml`**：注入逻辑本身就是代码（状态在某时刻改变），写成 YAML 还要再写一个解释器；标准答案表 `ANSWERS` 和场景标题放在 `generate.ts` 里，一样一目了然
+- **`fake_base` 只用一张表存整份数据集（JSONB）**，没有拆成十几张"大营销抽象层"表：数据集只有几百到几千行，读端口在内存里过滤；拆表只会增加迁移和查询代码，对演示和评测没有好处
+- **`PgFakeStore` 放在 simulator 而不是 adapter-fake**：CLI 的 `--save` 需要它，而 adapter-fake 依赖 simulator 的数据集类型，放 adapter-fake 会形成循环依赖
+- **本地 `.env` 里 Redis 用 6380**（`.env` 不提交）：本机 Homebrew 的 Redis 占着 6379
