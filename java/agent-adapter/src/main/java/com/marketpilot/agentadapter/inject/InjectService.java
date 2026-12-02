@@ -168,13 +168,23 @@ public class InjectService {
             draw(u);
             draw(u);
         }
-        List<Map<String, Object>> ds = awaitDecisions(target, 3);
-        // 目标用户一次都没抽中它（概率很低）就再抽几次（不超过权重门槛 10 次）
-        for (int i = 0; i < 4 && ds.stream().noneMatch(d -> stockFailed(d, awardId)); i++) {
-            draw(target);
-            ds = awaitDecisions(target, 4 + i);
+        // 投诉人：第一个"抽中这个奖品、库存扣减失败"，且没有走到底座种子缺陷路径的用户。
+        // 种子数据里 tree_lock_3 解锁后直连兜底（抽满 3 次后才会走到），那是更靠前的 S4 断点，会盖住这次注入的 S5
+        List<String> users = new ArrayList<>();
+        users.add(target);
+        users.addAll(background);
+        String chosen = null;
+        List<Map<String, Object>> ds = List.of();
+        for (String u : users) {
+            ds = awaitDecisions(u, u.equals(target) ? 3 : 2);
+            if (ds.stream().anyMatch(d -> stockFailed(d, awardId)) && ds.stream().noneMatch(InjectService::lockPassToFallback)) {
+                chosen = u;
+                break;
+            }
         }
-        if (ds.stream().noneMatch(d -> stockFailed(d, awardId))) throw new IllegalStateException("目标用户没有抽中奖品 " + awardId + "，换个 seed 重试");
+        if (chosen == null) throw new IllegalStateException("没有用户在抽中奖品 " + awardId + " 时库存扣减失败，换个 seed 重试");
+        ds = awaitDecisions(chosen, 1);
+        target = chosen;
         notes.put("redisKey", key);
         notes.put("redisBefore", original);
         notes.put("dbSurplus", dbSurplus);
@@ -213,7 +223,10 @@ public class InjectService {
         String chosen = null;
         String fallbackChoice = null;
         for (String u : users) {
-            for (Map<String, Object> d : awaitDecisions(u, u.equals(target) ? 3 : 1)) {
+            List<Map<String, Object>> uds = awaitDecisions(u, u.equals(target) ? 3 : 1);
+            // 走到过底座种子缺陷路径的用户不选，免得两个 S4 缺陷混在一起
+            if (uds.stream().anyMatch(InjectService::lockPassToFallback)) continue;
+            for (Map<String, Object> d : uds) {
                 if (!miswired(d)) continue;
                 if (fallbackChoice == null) fallbackChoice = u;
                 if (chosen == null && ((Number) d.get("candidate_award_id")).intValue() != creditAward) chosen = u;
@@ -234,6 +247,12 @@ public class InjectService {
     private static boolean stockFailed(Map<String, Object> d, int awardId) {
         Object c = d.get("candidate_award_id");
         return c != null && ((Number) c).intValue() == awardId && String.valueOf(d.get("tree_path")).contains("rule_stock:0000");
+    }
+
+    // 底座种子缺陷：次数锁放行后直接到兜底，没经过库存节点
+    private static boolean lockPassToFallback(Map<String, Object> d) {
+        String p = String.valueOf(d.get("tree_path"));
+        return p.contains("rule_lock:0000") && p.contains("rule_luck_award") && !p.contains("rule_stock");
     }
 
     // 库存扣减成功后却走到了兜底节点
