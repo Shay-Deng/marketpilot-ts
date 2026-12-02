@@ -286,3 +286,74 @@
 - **node span 由 `step.started` 事件驱动**：LangGraph 没有稳定的节点级钩子，复用已有事件最简单
 - **gateway 依赖 worker 包的 db 层**（RunRepo、migrate 等）：避免再拆一个 `db` 包；两者部署在同一个仓库同一个版本
 - **邀请码、限流、预算提前到 M7 做**：公网演示必须有，和接口一起测更方便
+
+## 调整（2026-12-02）：M8 暂停，先接真实底座（原 M9 提前并扩大范围）
+
+用户决定：
+- 底座用 `~/Downloads/business-base/big-market`（原版，链路完整）；`big-market-learning` 不接
+- 命令网关不只建骨架，要**做通一个真实写操作**：RCA 的"补发奖品"——审批卡 → 人批准 → Java 侧验票、健康门禁、幂等后执行
+- ES：在 agent-adapter 里新增按用户 / 活动 / 时段过滤的明细查询，外加按活动的低频抽奖结果统计（状态分布、各时段量），RCA 和运营都能用；实时指标仍不在 ES 上算
+
+Claude 定的实现方式（附原因）：
+- **agent-adapter 做成独立的 Maven 工程，放在本仓库 `java/agent-adapter`，作为单独进程运行**（Spring Boot 3.5 / Java 21），不依赖底座的任何构件，直接连底座同一套 MySQL（只读账号）/ Redis / ES / RabbitMQ，按底座 mini-db-router 的规则自己算分库分表。原因：如果在底座仓库里加子模块，就必须修改根 `pom.xml` 的 `<modules>` 和 app 的依赖，违反"不改已有配置"；底座的远端是课程仓库，也推不上去。这样底座仓库一个文件都不动，比"只新增模块"更严格
+- 底座源码属于课程内容，不提交进本仓库，镜像也只在私有服务器上构建
+- 部署时服务器规格要从 2C4G 提到 **4C8G**（ES、MySQL、RabbitMQ 和底座应用都要上去）
+
+## 接真实底座（2026-12-02，已完成；M8 仍暂停）
+
+### 已完成
+- **本机底座环境** `java/base-env/docker-compose.yml`：MySQL 8（初始化脚本逐个只读挂底座仓库的 SQL）、Redis、RabbitMQ、ES 7.17、canal-server + canal-adapter（MySQL → ES 同步），外加 agent-adapter 自己的库 `agent_adapter`（只读账号 `agent_ro` 只有底座库的 SELECT，`agent_rw` 只能写自己的库）。底座应用本身用 `-D` 系统属性指向这套环境，底座仓库零改动。另有一个「OpenAI 账户服务」仿真桩（底座 openai_use_count 奖品发放时要调它）
+- **Java agent-adapter**（`java/agent-adapter`，`X-Agent-Token` 鉴权）：
+  - 读端口 14 个方法 `POST /agent/v1/read/{method}`，入参出参与 `contracts` 一致；S2 明细先查 ES，再并上 MySQL 最近 2 分钟的变更（ES 不可用时退回只查 MySQL）
+  - ES：`GET /agent/v1/es/raffle-orders`（按用户 / 活动 / 状态 / 时段过滤的明细）、`GET /agent/v1/es/raffle-stats`（总量、状态分布、按时段直方图、活动参与单数，并标出 ES 同步到哪一刻；桶数上限 500）
+  - **命令网关** `POST /agent/v1/commands`，唯一开放的写命令 `REISSUE_AWARD`。顺序：白名单 → 参数 → 幂等表（同键同参重放返回第一次结果，同键异参拒绝）→ 中奖记录存在且未到账（已到账直接 ALREADY_DONE）→ 待发放表（风控优先）→ **验票**（HMAC 票据绑定 payload 哈希、类型、幂等键、过期时间，一票一用）→ **健康门禁**（发奖队列有消费者 + 最近 5 分钟发奖成功率 ≥ 99%）→ 落幂等行 + 作废票据（同事务）→ 按底座消息格式投递到 `send_award`，由底座自己的发奖消费者走 AwardService → 最多等 8 秒回读中奖记录。所有提交都写审计表 `agent_command_audit`
+  - 故障注入器 `POST /agent/v1/inject`（只在 `AGENT_INJECT_ENABLED=true` 的测试环境可用）：F1、F6
+- **TS `packages/adapter-big-market`**：读端口 REST 客户端（返回值过 zod 契约，不符就当 TRANSIENT，不把半截数据交给模型）、命令端口客户端、审批票据签发（与 Java 侧逐字节一致，两边用同一组固定向量对拍）、运营接口客户端
+- **worker**：配置了 `AGENT_ADAPTER_URL` 后，没带数据集的 run 走真实底座
+- **报告里的可执行动作**：`AWARD_TASK_STUCK` 的建议动作改成 `REISSUE_AWARD`，由代码按断点那笔订单绑定参数（用户、活动、订单、奖品）和业务幂等键 `reissue:{订单}:{奖品}`，模型不参与
+- **gateway**：`/base/status`、`/base/inject`；`/ops/raffle-orders`、`/ops/raffle-stats`；审批 `/runs/:id/actions/:i/{preview,approve,reject,status}`、`/runs/:id/approvals`。票据密钥 `AGENT_TICKET_SECRET` 只在 gateway 和 agent-adapter，worker 拿不到。审批记录写 `action_approval` 表（迁移 3）
+- **演示页**：注入区可切换「仿真底座 / 真实底座（大营销）」；真实底座的报告出审批卡（打开即试执行 → 批准并执行 / 驳回 → 显示回读结果和票据号）；新增「运营统计」页（ES 统计 + 明细）；历史页标出底座
+
+### 验收（Claude 自测结果）
+- `pnpm lint`、`pnpm typecheck`、`pnpm test` 全绿；`java/agent-adapter` 下 `mvn test` 4 + 1 个用例通过
+- `node scripts/accept-real-base.mjs http://127.0.0.1:3000 "" 2`：F1 2/2 定位到 S7 / AWARD_TASK_STUCK（置信度高，引用断点、同时段聚合、断点前的 MQ 变更），F6 2/2 判为 NO_ISSUE；F1 的补发试执行通过 → 批准后 DONE（回读中奖记录已变 completed）→ 重复批准返回 ALREADY_DONE
+- 命令网关反例（直接打 Java）：不带票据 403、伪造签名 403、改了参数 REJECTED、健康门禁不过时 REJECTED；被拒的请求不会占住幂等键
+- 浏览器里走了一遍：真实底座注入 → 排查 → 审批卡批准 → 显示已到账；运营统计页有数据
+
+### 偏离设计（附原因）
+- **S3 责任链 / S4 规则树的决策是推断的，不是读日志**：底座不记录责任链和规则树的决策过程。S3 按"用户在黑名单规则里 → BLACKLIST；在本项目风险名单 → RISK_LIST；已抽次数达到权重档位 → WEIGHT；否则 DEFAULT"推断，S4 按奖品所挂的规则树推断路径。代码注释和返回值里都标了"推断"
+- **S7 发奖任务的状态取中奖记录的状态**：底座 task 表的 completed 只表示"MQ 已发出"，不代表到账；这里以 user_award_record.award_state 为准（completed → COMPLETED，task.state=fail → FAIL，其余 CREATE）
+- **S8 入账只能看到中奖记录**：底座没有独立的入账流水，S8 用 completed 的中奖记录代替，金额填 0
+- **补发不直接调 AwardService，而是往底座的发奖队列投一条同格式消息**：agent-adapter 是独立进程，不能调底座进程内的领域服务；投消息后由底座自己的消费者走 AwardService，效果相同，状态机和条件更新都是底座原有的
+- **健康门禁只统计 user_credit_random 类奖品**：底座另外两类奖品的到账状态不可信（见下），算进去成功率永远上不去。可配置 `agent.health-gate.award-keys`
+- **F1 的真实故障手段**：给发奖队列临时下发 `max-length=0, overflow=reject-publish` 策略。只有"让故障看起来已经过了 10 分钟"这一步改了注入用户自己的几行时间，否则要真等 5 分钟才过 S7 时限。运维事件写在 agent-adapter 自己的库里（底座没有变更记录）
+
+### 在真实底座上发现的缺陷（底座代码，按约束没改，记下来给面试讲）
+1. **消息丢失**：底座投递发奖消息不开发布确认，broker 拒收时任务表照样标 completed（F1 就是这个）
+2. **发奖消费者吞异常、不重试**：SendAwardCustomer 捕获异常只打日志，消息被确认掉，中奖记录永远停在 create
+3. **openai_use_count 奖品发放成功也不回写到账状态**，而且没有幂等：每投一次消息就加一次额度。所以这类奖品在读端口里永远显示未到账，命令网关也只对 user_credit_random 做了回读核对
+4. **openai_model 奖品（105~107）没有任何发放实现**，抽中就永远不到账
+5. **tree_lock_3 规则树接错**：rule_lock 放行后走到了 rule_luck_award（种子数据问题）
+6. **签到返利对应的活动 100401 已过期**，返利消息消费失败后无限重回队列，会堵住 send_rebate 队列
+
+### 已自行决定
+- 真实底座只支持注入 F1、F6；其余场景继续用仿真底座（它们需要改 Redis 库存、规则树等，风险大、恢复麻烦）
+- 一个错误请求不能占住幂等键：只有真正执行了的命令才写幂等表，拒绝、试执行、已到账只写审计表（自测时发现原实现有这个问题，已修）
+- 审批人名字由演示页输入，绑定进票据；没有做账号体系
+
+### 待你决定
+- 服务器上底座怎么跑：建议底座应用也进 docker compose（用 `-D` 参数指向容器内的中间件），镜像只在私有服务器上从你本机的底座 jar 构建，不进任何公开仓库。等你给真实模型的 key 后一起做 M8
+- 演示环境要不要把"重置底座数据"做成一个按钮（现在反复注入会积累测试用户，不影响结果，只影响统计页的数字）
+
+### 怎么验收
+```bash
+# 1) 起底座中间件（第一次会初始化库）
+BIG_MARKET_HOME=~/Downloads/business-base/big-market docker compose -f java/base-env/docker-compose.yml up -d
+# 2) 起底座应用（端口 8098；先在底座仓库 mvn package 出 jar）
+BIG_MARKET_HOME=~/Downloads/business-base/big-market java/base-env/run-base.sh
+# 3) 起 agent-adapter（端口 8099）
+cd java/agent-adapter && mvn -q package -DskipTests && AGENT_INJECT_ENABLED=true AGENT_ADAPTER_TOKEN=dev-agent-token AGENT_TICKET_SECRET=dev-ticket-secret java -jar target/agent-adapter.jar
+# 4) .env 里配 AGENT_ADAPTER_URL=http://127.0.0.1:8099、AGENT_ADAPTER_TOKEN=dev-agent-token、AGENT_TICKET_SECRET=dev-ticket-secret，然后 pnpm dev
+# 5) 验收脚本：期望全部 ✅，最后一行「结论准确率：F1 2/2 · F6 2/2」
+node scripts/accept-real-base.mjs http://127.0.0.1:3000 "" 2
+```
