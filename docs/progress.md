@@ -560,3 +560,33 @@ S5 的"Redis 库存减少量 = 扣减流水条数"是按奖品对账的全局状
 
 ### 偏离设计（附原因）
 - S5 的 STOCK_MISMATCH 判定加了"用户受影响"的前提，design 里只写了不变量本身。原因：不变量判的是系统状态，断点要回答的是"这个用户的问题出在哪"，两者要分开
+
+## 上线到阿里云香港 ECS（2026-12-06，已完成；域名待审核）
+
+**机器**：阿里云 ECS 免费试用，中国香港 B，ecs.e-c1m4.large（2 核 8G），Ubuntu 22.04，40G ESSD Entry，按流量计费。安全组入方向放行 22 / 80 / 443。
+登录只用密钥对 `marketpilot-demo`（本机 `~/.ssh/marketpilot_demo`，`~/.ssh/config` 里别名 `marketpilot`）。
+
+**部署方式**：
+- 仓库是私有的，代码用 `git archive HEAD` 打包传到 `/opt/marketpilot`，所以只带已提交的文件，不会带上本机 `.env`。版本号写在 `/opt/marketpilot/REVISION`。
+- 底座只传运行需要的部分到 `/opt/big-market`（root 700）：`big-market-app.jar` 和 `docs/dev-ops` 下 mysql / canal / canal-adapter 的配置。不进任何仓库。
+- 服务器 `.env`（root 600）里的口令、令牌、邀请码全部新生成，和本机不同。模型配置从本机复制，没在终端显示。
+- `docker compose -f docker-compose.prod.yml -f docker-compose.base.yml up -d --build`，第一次构建约 10 分钟。
+- 服务器上另外做了三件事：
+  - 2G swap
+  - `vm.max_map_count=262144`（给 ES 用）
+  - `/usr/local/bin/node` 包了一层 `docker run node:22-alpine`，验收脚本要用
+
+**和设计的偏离**：
+- 单机 8G 跑全套，JVM 默认按整机内存算堆。所以给底座应用设了 `mem_limit` 1280m，给 agent-adapter 设了 768m（commit 见 git log）。全套跑起来约占 3.1G 内存、16G 磁盘。
+- 域名 `marketpilotai.top` 还在注册局审核。在那之前，`SITE_ADDRESS` 先用 `8-217-231-203.sslip.io`，Caddy 照样能自动签 HTTPS。
+
+**验收（公网）**：
+- `scripts/accept-prod.sh https://8-217-231-203.sslip.io <邀请码>`（在服务器上跑）：全部通过，包括 SIGTERM 后被接手（fence 1→5）、工具不重复、SSE 序号连续。
+- `node scripts/accept-real-base.mjs https://8-217-231-203.sslip.io/api <邀请码>`（在本机跑）：F1 / F2 / F4 / F6 都 1/1，补发、幂等拦截、底座还原都正常。
+
+**待你决定 / 待做**：
+1. 域名审核过了之后要做三件事：
+   - 你建一个 RAM 子账号，只给 AliyunDNSFullAccess，把 AccessKey 直接贴到服务器上的 root 只读文件里，不要贴在聊天里。
+   - 我做开机脚本：更新 A 记录，并把 `SITE_ADDRESS` 换成域名。
+   - 我做关机切到 GitHub Pages 备用页。
+2. 节省停机后再开机，公网 IP 会变。在 DDNS 做好之前，开机后要到控制台看新 IP，把 `.env` 里的 `SITE_ADDRESS` 改掉，然后 `docker compose ... up -d`。
