@@ -60,6 +60,8 @@ services:
         bigmarket: ${BIG_MARKET_HOME:?在 .env 里设置 BIG_MARKET_HOME 为底座仓库路径}/big-market-app/target
     image: marketpilot-base-app:latest
     restart: unless-stopped
+    # 2C8G 单机上全套一起跑：给 JVM 一个容器内存上限，MaxRAMPercentage 才按它算堆，不按整机 8G 算
+    mem_limit: 1280m
     environment:
       BASE_MYSQL_ADDR: mysql:3306
       BASE_MYSQL_ROOT_PASSWORD: ${BASE_MYSQL_ROOT_PASSWORD:-123456}
@@ -96,6 +98,8 @@ services:
       context: java/agent-adapter
     image: marketpilot-agent-adapter:latest
     restart: unless-stopped
+    # 同上：只读查询 + 补发命令，堆不需要大
+    mem_limit: 768m
     environment:
       AGENT_ADAPTER_TOKEN: ${AGENT_ADAPTER_TOKEN:?在 .env 里设置 AGENT_ADAPTER_TOKEN}
       AGENT_TICKET_SECRET: ${AGENT_TICKET_SECRET:?在 .env 里设置 AGENT_TICKET_SECRET}
