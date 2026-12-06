@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>抽奖平台</title>
+<style>
+  :root { --bg:#f3f4f8; --card:#fff; --ink:#1f2330; --muted:#6b7280; --line:#e5e7eb; --brand:#4f46e5; --brand-soft:#eef2ff; --brand-mid:#c7d2fe; --hit:#f59e0b; --hit-soft:#fef3c7; --ok:#059669; --err:#dc2626; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:#111827; color:#fff; padding:12px 24px; display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+  header b { font-size:16px; }
+  header .tag { font-size:12px; background:#374151; padding:2px 8px; border-radius:10px; }
+  header nav { margin-left:auto; display:flex; gap:16px; }
+  header a { color:#c7d2fe; text-decoration:none; font-size:13px; }
+  header a:hover { color:#fff; }
+  .wrap { max-width:1120px; margin:20px auto 40px; padding:0 16px; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; box-shadow:0 1px 2px rgba(16,24,40,.04); }
+  h3 { margin:0 0 10px; font-size:15px; }
+  .muted { color:var(--muted); font-size:12px; }
+  input { padding:8px 10px; border:1px solid var(--line); border-radius:8px; font:inherit; }
+  button { font:inherit; padding:7px 12px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button.primary { background:var(--brand); color:#fff; border-color:var(--brand); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  code { background:var(--bg); padding:1px 5px; border-radius:4px; font-size:12px; }
+
+  /* 用户栏 */
+  .userbar { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  .userbar .who { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .userbar .who input { width:180px; }
+  .stat { background:var(--bg); border-radius:10px; padding:6px 14px; min-width:120px; }
+  .stat .v { font-size:20px; font-weight:600; line-height:1.3; }
+  .userbar .sign { display:flex; gap:8px; align-items:center; }
+  .msg { flex-basis:100%; min-height:20px; font-size:13px; margin:-6px 0 0; }
+  .msg.err { color:var(--err); } .msg.ok { color:var(--ok); }
+
+  /* 转盘 + 九宫格 */
+  .stage { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .stage .card { display:flex; flex-direction:column; align-items:center; }
+  .stage h3 { align-self:flex-start; }
+  .wheel { position:relative; width:min(360px, 74vw); aspect-ratio:1; margin:6px 0 4px; }
+  .wheel canvas { width:100%; height:100%; display:block; border-radius:50%; box-shadow:0 0 0 10px #a5b4fc, 0 8px 24px rgba(79,70,229,.18); }
+  .wheel .go { position:absolute; left:50%; top:50%; width:27%; aspect-ratio:1; transform:translate(-50%,-50%); border-radius:50%; border:6px solid #a5b4fc; background:var(--brand); color:#fff; font-size:20px; font-weight:600; padding:0; box-shadow:0 4px 12px rgba(79,70,229,.35); }
+  /* 指针：从中心按钮往上指，指着的那一格就是结果 */
+  .wheel .go::before { content:""; position:absolute; left:50%; top:-34%; transform:translateX(-50%); border-left:14px solid transparent; border-right:14px solid transparent; border-bottom:30px solid var(--brand); }
+  .lucky { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; width:min(360px, 74vw); aspect-ratio:1; margin:6px 0 4px; }
+  .cell { border-radius:14px; background:var(--brand-soft); display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:6px; transition:background .08s, box-shadow .08s; }
+  .cell .t { font-weight:600; font-size:13px; line-height:1.3; }
+  .cell .id { font-size:11px; color:var(--muted); }
+  .cell .lock { font-size:11px; color:#b45309; }
+  .cell.locked { background:#f3f4f6; color:#9ca3af; }
+  .cell.on { background:var(--hit-soft); box-shadow:0 0 0 3px var(--hit) inset; }
+  .cell.hit { background:#fde68a; box-shadow:0 0 0 3px var(--hit) inset, 0 4px 14px rgba(245,158,11,.35); }
+  .lucky .go { border:none; border-radius:14px; background:var(--brand); color:#fff; font-size:20px; font-weight:600; box-shadow:0 4px 12px rgba(79,70,229,.35); }
+  .result { min-height:24px; font-size:14px; margin-top:6px; text-align:center; }
+  .result b { color:#b45309; }
+  .hint { color:#b45309; font-size:13px; text-align:center; margin:-6px 0; }
+  .hint:empty { display:none; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 4px; }
+  .chip { font-size:12px; padding:3px 9px; border-radius:999px; background:var(--brand-soft); }
+  .chip.locked { background:#fff7ed; color:#b45309; }
+
+  /* 下面两排 */
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:16px; align-items:start; }
+  .log { font-size:13px; max-height:300px; overflow:auto; }
+  .log div { padding:6px 0; border-top:1px dashed var(--line); }
+  .log a { color:var(--brand); }
+  .empty { color:var(--muted); font-size:12px; padding:6px 0; }
+  textarea { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:8px; font:inherit; resize:vertical; margin-top:8px; }
+  .row { display:flex; gap:8px; align-items:center; margin-top:8px; flex-wrap:wrap; }
+  .fb { border-top:1px dashed var(--line); padding:8px 0; font-size:13px; }
+  .fb .q { color:var(--muted); font-size:12px; }
+  .fb .st { font-size:11px; padding:1px 6px; border-radius:8px; margin-right:6px; }
+  .fb .st.PROCESSING { background:#fef3c7; color:#92400e; } .fb .st.ANSWERED { background:#d1fae5; color:#065f46; }
+  .fb .a { margin-top:4px; }
+  .sku { display:flex; justify-content:space-between; align-items:center; padding:7px 0; border-top:1px dashed var(--line); }
+  .rules #weights div { font-size:13px; padding:5px 0; border-top:1px dashed var(--line); }
+  @media (max-width: 860px) { .stage, .cols { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<!-- 底座的用户端演示页：直接调用底座自己的 HTTP 接口（经 Caddy 白名单转发），不经过 MarketPilot -->
+<header>
+  <b>抽奖平台</b>
+  <span class="tag">活动 <span id="act">100301</span></span>
+  <nav>
+    <a href="/about.html" title="业务流程、压测报告、Agent 怎么排查">项目说明</a>
+    <a id="agentLink" href="/" title="客服 / 运营用的 Agent 排查台，需要员工权限">员工入口：Agent 排查台 →</a>
+  </nav>
+</header>
+<div class="wrap">
+  <section class="card userbar">
+    <div class="who">
+      <input id="uid" maxlength="32" placeholder="用户 ID（字母、数字、下划线）" aria-label="用户 ID">
+      <button id="useBtn">切换</button>
+      <button id="newBtn">换个新用户</button>
+    </div>
+    <div class="stat"><div class="muted">积分</div><div class="v" id="credit">-</div></div>
+    <div class="stat"><div class="muted">剩余次数（日 / 总）</div><div class="v" id="quota">-</div></div>
+    <div class="sign">
+      <button id="signBtn" class="primary">每日签到 +10 积分</button>
+      <span class="muted" id="signState"></span>
+    </div>
+    <div class="msg" id="msg"></div>
+  </section>
+
+  <div class="stage">
+    <section class="card">
+      <h3>大转盘</h3>
+      <div class="wheel">
+        <canvas id="wheel" width="720" height="720" aria-label="奖品转盘"></canvas>
+        <button class="go" id="wheelBtn" data-draw="wheel">开始</button>
+      </div>
+      <div class="result" id="wheelResult"></div>
+    </section>
+    <section class="card">
+      <h3>九宫格</h3>
+      <div class="lucky" id="lucky"></div>
+      <div class="result" id="luckyResult"></div>
+    </section>
+  </div>
+  <div class="hint" id="drawHint"></div>
+
+  <div class="cols">
+    <section class="card">
+      <h3>抽奖记录</h3>
+      <div class="muted">每一次抽奖都是底座上的真实订单。觉得结果不对？点「对结果有疑问」，客服核查后答复你。</div>
+      <div class="log" id="log"><div class="empty">还没有抽奖记录</div></div>
+    </section>
+    <section class="card" id="fbCard">
+      <h3>问题反馈</h3>
+      <div class="muted">对抽奖结果有疑问就写下来，客服核查后在这里答复你。</div>
+      <textarea id="fbText" rows="3" maxlength="300" placeholder="例如：刚才抽了两次都是随机积分，感觉不对"></textarea>
+      <div class="row"><button id="fbBtn" class="primary">提交反馈</button></div>
+      <div id="fbList"></div>
+    </section>
+  </div>
+
+  <div class="cols">
+    <section class="card">
+      <h3>积分兑换抽奖次数</h3>
+      <div class="muted">兑换走底座的交易链路：下单 → 扣积分 → MQ 通知 → 给活动账户加次数</div>
+      <div id="skus"></div>
+    </section>
+    <section class="card rules">
+      <h3>奖品与规则</h3>
+      <div class="muted">策略规则树：次数锁（抽满 N 次才解锁）→ 库存 → 兜底</div>
+      <div id="awardRules"></div>
+      <div id="weights"></div>
+    </section>
+  </div>
+</div>
+<script>
+// 活动 100301 是底座种子数据里的测试活动（策略 100006）
+const ACTIVITY_ID = 100301;
+const API = "/api/v1/raffle";
+const $ = (id) => document.getElementById(id);
+
+// 主站地址：raffle.<主站> → <主站>
+const mainOrigin = location.protocol + "//" + location.host.replace(/^raffle\./, "");
+$("agentLink").href = mainOrigin + "/";
+
+const state = { userId: "", awards: [], skus: [], credit: 0, account: null, busy: false };
+
+// 统一调用底座接口：返回 data；code 不是 0000 时抛出 info
+async function call(path, { query, body } = {}) {
+  const qs = query ? "?" + new URLSearchParams(query) : "";
+  const res = await fetch(API + path + qs, {
+    method: "POST",
+    headers: body ? { "content-type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+    credentials: "same-origin",
+  });
+  if (res.status === 401 || res.redirected) { location.href = mainOrigin + "/"; throw new Error("请先在主站输入邀请码"); }
+  if (!res.ok) throw new Error("底座返回 HTTP " + res.status);
+  const r = await res.json();
+  if (r.code !== "0000") throw new Error(r.info || r.code);
+  return r.data;
+}
+
+function say(text, kind = "") { const m = $("msg"); m.textContent = text; m.className = "msg " + kind; }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
+
+function validUser(u) { return /^[A-Za-z0-9_]{3,32}$/.test(u); }
+function randomUser() { return "guest_" + Math.random().toString(36).slice(2, 8); }
+
+function canDraw() { const a = state.account; return !state.busy && !!a && a.dayCountSurplus > 0 && a.totalCountSurplus > 0; }
+function syncDrawButtons() {
+  const ok = canDraw();
+  document.querySelectorAll("[data-draw]").forEach((b) => { b.disabled = !ok; });
+  $("drawHint").textContent = !ok && !state.busy && state.loaded ? "没有抽奖次数了：先用积分兑换次数（积分不够就签到）" : "";
+}
+
+async function refreshAccount() {
+  const u = state.userId;
+  const [credit, account, signed] = await Promise.all([
+    call("/activity/query_user_credit_account", { query: { userId: u } }),
+    call("/activity/query_user_activity_account", { body: { userId: u, activityId: ACTIVITY_ID } }),
+    call("/activity/is_calendar_sign_rebate", { query: { userId: u } }),
+  ]);
+  state.credit = Number(credit ?? 0);
+  state.account = account;
+  state.loaded = true;
+  $("credit").textContent = state.credit.toFixed(2).replace(/\.00$/, "");
+  $("quota").textContent = account ? `${account.dayCountSurplus} / ${account.totalCountSurplus}` : "0 / 0";
+  $("signBtn").disabled = !!signed;
+  $("signState").textContent = signed ? "今天已签到" : "";
+  renderSkus();
+  syncDrawButtons();
+}
+
+async function refreshAwards() {
+  const u = state.userId;
+  const [awards, weights] = await Promise.all([
+    call("/strategy/query_raffle_award_list", { body: { userId: u, activityId: ACTIVITY_ID } }),
+    call("/strategy/query_raffle_strategy_rule_weight", { body: { userId: u, activityId: ACTIVITY_ID } }).catch(() => []),
+  ]);
+  state.awards = (awards || []).sort((a, b) => a.sort - b.sort);
+  wheel.draw();
+  lucky.render();
+  $("awardRules").innerHTML = `<div class="chips">` + state.awards.map((a) =>
+    `<span class="chip ${a.isAwardUnlock ? "" : "locked"}">#${a.awardId} ${esc(a.awardTitle)}${a.isAwardUnlock ? "" : ` · 再抽 ${a.waitUnLockCount} 次`}</span>`).join("") + `</div>`;
+  $("weights").innerHTML = (weights || []).length
+    ? `<div class="muted" style="border:none;margin-top:8px">权重规则：累计抽满 N 次后，只从对应奖品池里抽</div>` + weights.map((w) =>
+        `<div>满 <b>${w.ruleWeightCount}</b> 次（已抽 ${w.userActivityAccountTotalUseCount}）：${w.strategyAwards.map((s) => esc(s.awardTitle)).join("、")}</div>`).join("")
+    : "";
+}
+
+function renderSkus() {
+  $("skus").innerHTML = state.skus.map((s) => {
+    const price = Number(s.productAmount);
+    const n = s.activityCount?.dayCount ?? s.activityCount?.totalCount;
+    return `<div class="sku"><span><b>${price}</b> 积分 → ${n} 次 <span class="muted">sku ${s.sku}</span></span>
+      <button data-sku="${s.sku}" ${state.busy || state.credit < price ? "disabled" : ""}>兑换</button></div>`;
+  }).join("");
+}
+
+// 转盘上长名字拆两行：从中间拆，但不把 OpenAI、su7 这种英文数字词拆开
+function splitTitle(t) {
+  if (t.length <= 5) return [t];
+  let k = Math.ceil(t.length / 2);
+  const word = /[A-Za-z0-9]/;
+  while (k < t.length && word.test(t[k - 1]) && word.test(t[k])) k++;
+  if (k >= t.length) { k = Math.ceil(t.length / 2); while (k > 1 && word.test(t[k - 1]) && word.test(t[k])) k--; }
+  return [t.slice(0, k), t.slice(k)];
+}
+
+// ---------- 大转盘：每个奖品一格，指针朝上；结果由底座返回后再停到那一格 ----------
+const wheel = (() => {
+  const cv = $("wheel"), ctx = cv.getContext("2d");
+  let rot = 0, raf = 0;
+  const COLORS = ["#eef2ff", "#c7d2fe"];
+  function draw() {
+    const n = state.awards.length, W = cv.width, R = W / 2;
+    ctx.clearRect(0, 0, W, W);
+    if (!n) return;
+    const step = (Math.PI * 2) / n;
+    state.awards.forEach((a, i) => {
+      // 第 i 格的中心在"从顶部顺时针 i 格"的位置
+      const mid = -Math.PI / 2 + i * step;
+      ctx.beginPath(); ctx.moveTo(R, R); ctx.arc(R, R, R - 4, mid - step / 2, mid + step / 2); ctx.closePath();
+      ctx.fillStyle = a.isAwardUnlock ? COLORS[i % 2] : "#f3f4f6"; ctx.fill();
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 4; ctx.stroke();
+      ctx.save(); ctx.translate(R, R); ctx.rotate(mid + Math.PI / 2);
+      ctx.textAlign = "center"; ctx.fillStyle = a.isAwardUnlock ? "#1f2330" : "#9ca3af";
+      const t = String(a.awardTitle || "");
+      const lines = splitTitle(t);
+      ctx.font = "600 28px -apple-system, 'PingFang SC', sans-serif";
+      lines.forEach((l, k) => ctx.fillText(l, 0, -R * 0.74 + k * 32));
+      ctx.font = "22px -apple-system, sans-serif"; ctx.fillStyle = a.isAwardUnlock ? "#6b7280" : "#9ca3af";
+      const y = -R * 0.74 + lines.length * 32 + 2;
+      ctx.fillText("#" + a.awardId, 0, y);
+      if (!a.isAwardUnlock) { ctx.fillStyle = "#b45309"; ctx.fillText(`再抽${a.waitUnLockCount}次`, 0, y + 28); }
+      ctx.restore();
+    });
+  }
+  const apply = () => { cv.style.transform = `rotate(${rot}deg)`; };
+  // 先匀速转，拿到结果后减速停到目标格（停下时的初速度和匀速段衔接上）
+  function spin() {
+    let last = performance.now(), target = null, start = 0, dist = 0, dur = 0, t0 = 0;
+    const V = 0.6; // 度/毫秒
+    return new Promise((resolve) => {
+      const tick = (now) => {
+        if (target === null) { rot += V * (now - last); last = now; apply(); raf = requestAnimationFrame(tick); return; }
+        const t = Math.min(1, (now - t0) / dur);
+        rot = start + dist * (1 - Math.pow(1 - t, 3)); apply();
+        if (t < 1) raf = requestAnimationFrame(tick); else resolve();
+      };
+      raf = requestAnimationFrame(tick);
+      spinApi.stopAt = (index) => {
+        const n = state.awards.length, step = 360 / n;
+        const jitter = (Math.random() - 0.5) * step * 0.5;
+        const want = ((-index * step + jitter) % 360 + 360) % 360;
+        let final = rot + 540;
+        final += ((want - (final % 360)) + 360) % 360;
+        start = rot; dist = final - rot; dur = (3 * dist) / V; t0 = performance.now(); target = index;
+      };
+      spinApi.abort = () => { cancelAnimationFrame(raf); resolve(); };
+    });
+  }
+  const spinApi = { stopAt: () => {}, abort: () => {} };
+  return { draw, spin, api: spinApi };
+})();
+
+// ---------- 九宫格：8 个格子沿外圈排，中间是抽奖按钮 ----------
+const lucky = (() => {
+  // 外圈顺时针对应的格子位置（3×3 的下标），4 号位是中间按钮
+  const RING = [0, 1, 2, 5, 8, 7, 6, 3];
+  let cur = -1;
+  const award = (slot) => state.awards.length ? state.awards[slot % state.awards.length] : null;
+  function render() {
+    const cells = Array(9).fill("");
+    RING.forEach((pos, slot) => {
+      const a = award(slot);
+      cells[pos] = a ? `<div class="cell ${a.isAwardUnlock ? "" : "locked"}" data-slot="${slot}">
+        <div class="t">${esc(a.awardTitle)}</div><div class="id">#${a.awardId}</div>
+        ${a.isAwardUnlock ? "" : `<div class="lock">再抽 ${a.waitUnLockCount} 次解锁</div>`}</div>` : `<div class="cell"></div>`;
+    });
+    cells[4] = `<button class="go" id="luckyBtn" data-draw="lucky">抽奖</button>`;
+    $("lucky").innerHTML = cells.join("");
+    syncDrawButtons();
+  }
+  const cellAt = (slot) => document.querySelector(`.cell[data-slot="${slot}"]`);
+  function light(slot, cls = "on") {
+    document.querySelectorAll(".cell.on, .cell.hit").forEach((c) => c.classList.remove("on", "hit"));
+    cellAt(slot)?.classList.add(cls);
+  }
+  // 跑马灯：先匀速跑，拿到结果后再跑一圈多、逐格变慢，停在目标格
+  function spin() {
+    let stop = null, timer = 0;
+    return new Promise((resolve) => {
+      const run = (delay) => {
+        timer = setTimeout(() => {
+          cur = (cur + 1) % RING.length; light(cur);
+          if (stop === null) return run(70);
+          stop.left--;
+          if (stop.left <= 0) { light(cur, "hit"); return resolve(); }
+          run(70 + (stop.total - stop.left) * (230 / stop.total));
+        }, delay);
+      };
+      run(0);
+      spinApi.stopAt = (awardId) => {
+        const slots = RING.map((_, s) => s).filter((s) => award(s)?.awardId === awardId);
+        const to = slots.length ? slots[Math.floor(Math.random() * slots.length)] : cur;
+        const left = RING.length + ((to - cur + RING.length) % RING.length || RING.length);
+        stop = { left, total: left };
+      };
+      spinApi.abort = () => { clearTimeout(timer); resolve(); };
+    });
+  }
+  function mark(awardId) {
+    const slot = RING.map((_, s) => s).find((s) => award(s)?.awardId === awardId);
+    if (slot !== undefined) light(slot, "hit");
+  }
+  const spinApi = { stopAt: () => {}, abort: () => {} };
+  return { render, spin, mark, api: spinApi };
+})();
+
+// 签到和兑换都是异步的（MQ 消费后才到账），轮询几次账户
+async function waitFor(pred, tries = 12) {
+  for (let i = 0; i < tries; i++) { await sleep(500); await refreshAccount(); if (pred()) return true; }
+  return false;
+}
+
+async function guard(fn) {
+  if (state.busy) return;
+  state.busy = true; renderSkus(); syncDrawButtons();
+  try { await fn(); } catch (e) { say(e.message || String(e), "err"); }
+  finally { state.busy = false; await refreshAccount().catch(() => {}); }
+}
+
+async function useUser(u) {
+  state.fbDrawAt = null;
+  if (!validUser(u)) { say("用户 ID 只能是 3-32 位字母、数字、下划线", "err"); return; }
+  state.userId = u; localStorage.setItem("bm_user", u); $("uid").value = u; say("");
+  $("log").innerHTML = `<div class="empty">还没有抽奖记录</div>`;
+  $("wheelResult").textContent = ""; $("luckyResult").textContent = "";
+  await Promise.all([refreshAccount(), refreshAwards(), refreshFeedback().catch(() => {})]);
+  // 新用户（没有积分也没有抽奖次数）先发一笔体验积分，进来就能兑换次数、抽奖
+  if (state.credit <= 0 && !(state.account?.totalCount > 0)) await welcomeCredit();
+}
+
+async function welcomeCredit() {
+  const res = await fetch("/mp/welcome-credit", {
+    method: "POST", headers: { "content-type": "application/json" }, credentials: "same-origin",
+    body: JSON.stringify({ userId: state.userId }),
+  });
+  if (!res.ok) return;
+  const { amount } = await res.json();
+  say(`新用户体验积分 ${amount} 发放中…`);
+  (await waitFor(() => state.credit > 0)) ? say(`新用户体验积分 +${amount} 已到账，兑换次数就能抽奖`, "ok") : say("体验积分稍后到账", "");
+}
+
+$("useBtn").onclick = () => guard(() => useUser($("uid").value.trim()));
+$("newBtn").onclick = () => guard(() => useUser(randomUser()));
+
+$("signBtn").onclick = () => guard(async () => {
+  const before = state.credit;
+  await call("/activity/calendar_sign_rebate", { query: { userId: state.userId } });
+  say("签到成功，等积分到账…");
+  (await waitFor(() => state.credit > before)) ? say("积分到账 +10", "ok") : say("签到已受理，积分稍后到账", "");
+});
+
+$("skus").onclick = (e) => {
+  const sku = e.target?.dataset?.sku;
+  if (!sku) return;
+  guard(async () => {
+    const before = state.account?.totalCountSurplus ?? 0;
+    await call("/activity/credit_pay_exchange_sku", { body: { userId: state.userId, sku: Number(sku) } });
+    say("已下单，等次数到账…");
+    (await waitFor(() => (state.account?.totalCountSurplus ?? 0) > before)) ? say("抽奖次数已到账", "ok") : say("兑换已受理，次数稍后到账", "");
+  });
+};
+
+// 转盘和九宫格调的是同一个抽奖接口；动画先转起来，结果完全由底座决定
+async function doDraw(kind) {
+  const anim = kind === "wheel" ? wheel : lucky;
+  const out = $(kind === "wheel" ? "wheelResult" : "luckyResult");
+  out.textContent = "抽奖中…";
+  const done = anim.spin();
+  let r;
+  try {
+    r = await call("/activity/draw", { body: { userId: state.userId, activityId: ACTIVITY_ID } });
+  } catch (e) {
+    anim.api.abort(); out.textContent = ""; throw e;
+  }
+  const i = state.awards.findIndex((a) => a.awardId === r.awardId);
+  anim.api.stopAt(kind === "wheel" ? Math.max(0, i) : r.awardId);
+  await done;
+  out.innerHTML = `抽中 <b>#${r.awardId}「${esc(r.awardTitle)}」</b>`;
+  say(`抽中 #${r.awardId}「${r.awardTitle}」`, "ok");
+  logDraw(r);
+  // 抽完次数锁可能解锁，奖品状态要刷新；刷新会重画格子，再把结果标出来
+  await refreshAwards();
+  lucky.mark(r.awardId);
+}
+document.addEventListener("click", (e) => {
+  const kind = e.target?.dataset?.draw;
+  if (kind) guard(() => doDraw(kind));
+});
+
+function logDraw(r) {
+  const t = new Date();
+  const hhmm = t.toTimeString().slice(0, 5);
+  const log = $("log");
+  log.querySelector(".empty")?.remove();
+  const div = document.createElement("div");
+  div.innerHTML = `${t.toLocaleTimeString()} · 抽中 #${r.awardId}「${esc(r.awardTitle)}」 · <a href="#">对结果有疑问？</a>`;
+  div.querySelector("a").onclick = (e) => {
+    e.preventDefault();
+    // 记下是哪一次抽奖：提交时换算成"多少秒之前"，客服只查这一次
+    state.fbDrawAt = t.getTime();
+    state.fbDrawAwardId = String(r.awardId);
+    $("fbText").value = `今天 ${hhmm} 抽奖抽到了「${r.awardTitle}」，感觉结果不对，请帮忙查一下。`;
+    $("fbCard").scrollIntoView({ behavior: "smooth", block: "center" });
+    $("fbText").focus();
+  };
+  log.prepend(div);
+}
+
+// ---------- 问题反馈：提交后只看得到处理状态和客服答复；排查过程在员工的排查台里 ----------
+const fbKey = () => "bm_fb_" + state.userId;
+const fbIds = () => { try { return JSON.parse(localStorage.getItem(fbKey()) || "[]"); } catch { return []; } };
+let fbTimer = null;
+
+async function fbCall(method, path, body) {
+  const res = await fetch("/mp/feedback" + path, {
+    method, credentials: "same-origin",
+    headers: body ? { "content-type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 401 || res.redirected) { location.href = mainOrigin + "/"; throw new Error("请先在主站输入邀请码"); }
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(j.message || "提交失败（HTTP " + res.status + "）");
+  return j;
+}
+
+async function refreshFeedback() {
+  clearTimeout(fbTimer);
+  const ids = fbIds();
+  const items = (await Promise.all(ids.map((id) => fbCall("GET", "/" + encodeURIComponent(id) + "?userId=" + encodeURIComponent(state.userId)).catch(() => null)))).filter(Boolean);
+  $("fbList").innerHTML = items.length ? "<h3 style='margin-top:14px'>我的反馈</h3>" + items.map((f) => `
+    <div class="fb">
+      <div class="q">${new Date(f.createdAt).toLocaleString()} · 编号 <code>${esc(f.feedbackId.slice(-8))}</code></div>
+      <div>${esc(f.content)}</div>
+      <div class="a"><span class="st ${f.state}">${f.state === "PROCESSING" ? "核查中" : "已答复"}</span>${esc(f.reply)}</div>
+    </div>`).join("") : "";
+  if (items.some((f) => f.state === "PROCESSING")) fbTimer = setTimeout(() => refreshFeedback().catch(() => {}), 3000);
+}
+
+$("fbBtn").onclick = async () => {
+  const content = $("fbText").value.trim();
+  if (content.length < 2) { say("先写一下遇到了什么问题", "err"); return; }
+  $("fbBtn").disabled = true;
+  try {
+    const drawAgoSec = state.fbDrawAt ? Math.max(0, Math.round((Date.now() - state.fbDrawAt) / 1000)) : undefined;
+    const f = await fbCall("POST", "", { userId: state.userId, activityId: String(ACTIVITY_ID), content, ...(drawAgoSec !== undefined && drawAgoSec <= 86400 ? { drawAgoSec, drawAwardId: state.fbDrawAwardId } : {}) });
+    state.fbDrawAt = null;
+    const ids = [f.feedbackId, ...fbIds().filter((x) => x !== f.feedbackId)].slice(0, 10);
+    localStorage.setItem(fbKey(), JSON.stringify(ids));
+    $("fbText").value = "";
+    say("反馈已提交，客服核查后会在「我的反馈」里答复你", "ok");
+    await refreshFeedback();
+  } catch (e) { say(e.message || String(e), "err"); }
+  finally { $("fbBtn").disabled = false; }
+};
+
+(async () => {
+  try {
+    state.skus = (await call("/activity/query_sku_product_list_by_activity_id", { query: { activityId: ACTIVITY_ID } })) || [];
+    const saved = localStorage.getItem("bm_user");
+    await useUser(saved && validUser(saved) ? saved : randomUser());
+  } catch (e) { say(e.message || String(e), "err"); }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>抽奖平台 · 项目说明</title>
+<style>
+  :root { --bg:#f3f4f8; --card:#fff; --ink:#1f2330; --muted:#6b7280; --line:#e5e7eb; --brand:#4f46e5; --brand-soft:#eef2ff; --amber:#b45309; --amber-soft:#fff7ed; --ok:#047857; --ok-soft:#ecfdf5; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:#111827; color:#fff; padding:12px 24px; display:flex; align-items:center; gap:14px; flex-wrap:wrap; position:sticky; top:0; z-index:5; }
+  header b { font-size:16px; }
+  header nav { margin-left:auto; display:flex; gap:16px; flex-wrap:wrap; }
+  header a { color:#c7d2fe; text-decoration:none; font-size:13px; }
+  header a:hover { color:#fff; }
+  main { max-width:960px; margin:24px auto 60px; padding:0 16px; }
+  .toc { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:18px; }
+  .toc a { font-size:13px; padding:4px 12px; border-radius:999px; background:#fff; border:1px solid var(--line); color:var(--ink); text-decoration:none; }
+  .toc a:hover { border-color:var(--brand); color:var(--brand); }
+  section { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:22px 26px; margin-bottom:18px; }
+  h1 { font-size:24px; margin:0 0 6px; }
+  h2 { font-size:19px; margin:0 0 12px; scroll-margin-top:70px; }
+  h3 { font-size:15px; margin:22px 0 8px; }
+  p { margin:8px 0; }
+  .lead { color:var(--muted); margin:0 0 4px; }
+  .muted { color:var(--muted); font-size:13px; }
+  ul { margin:6px 0; padding-left:20px; }
+  li { margin:3px 0; }
+  code { background:var(--bg); padding:1px 6px; border-radius:4px; font-size:13px; }
+  .note { background:var(--amber-soft); border-left:3px solid #f59e0b; padding:10px 14px; border-radius:6px; font-size:14px; margin:12px 0; }
+  .good { background:var(--ok-soft); border-left:3px solid #10b981; padding:10px 14px; border-radius:6px; font-size:14px; margin:12px 0; }
+
+  /* 抽奖链路 */
+  .flow { display:grid; grid-template-columns:repeat(4, 1fr); gap:10px 22px; margin:14px 0 6px; }
+  .stage { position:relative; background:var(--brand-soft); border-radius:10px; padding:10px 12px; font-size:13px; line-height:1.55; }
+  .stage b { display:block; font-size:14px; }
+  .stage .sid { position:absolute; top:8px; right:10px; font-size:11px; color:var(--brand); font-weight:600; }
+  .stage .how { color:var(--muted); font-size:12px; }
+  /* 同一行之间的箭头 */
+  .stage:not(:nth-child(4n))::after { content:"→"; position:absolute; right:-18px; top:50%; transform:translateY(-50%); color:#a5b4fc; font-weight:700; }
+  .side { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px; }
+  .side div { border:1px dashed #c7d2fe; border-radius:10px; padding:10px 12px; font-size:13px; }
+  @media (max-width:760px) { .flow { grid-template-columns:1fr 1fr; } .stage:nth-child(2n)::after { content:none; } .side { grid-template-columns:1fr; } }
+
+  /* 表格和条形 */
+  .tw { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin:8px 0; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; background:#fafafa; }
+  td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .bars { margin:10px 0 4px; }
+  .bar { display:grid; grid-template-columns:150px 1fr 70px; align-items:center; gap:10px; font-size:13px; margin:6px 0; }
+  .bar .track { background:#f1f5f9; border-radius:6px; height:18px; overflow:hidden; }
+  .bar .fill { height:100%; border-radius:6px; background:#a5b4fc; }
+  .bar .fill.hi { background:var(--brand); }
+  .bar .v { text-align:right; font-variant-numeric:tabular-nums; }
+  @media (max-width:560px) { .bar { grid-template-columns:96px 1fr 58px; } }
+  .kpis { display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; margin:12px 0; }
+  .kpi { background:var(--bg); border-radius:10px; padding:10px 12px; }
+  .kpi .v { font-size:22px; font-weight:600; line-height:1.3; }
+  .kpi .k { font-size:12px; color:var(--muted); }
+  @media (max-width:760px) { .kpis { grid-template-columns:1fr 1fr; } }
+  .agent { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:12px 0; font-size:13px; }
+  .agent span { background:var(--brand-soft); padding:5px 10px; border-radius:8px; }
+  .agent i { color:#a5b4fc; font-style:normal; font-weight:700; }
+  /* 顶部摘要：面试官只看一分钟也能看完 */
+  .tldr { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin:14px 0 4px; }
+  .tldr div { background:var(--brand-soft); border-radius:10px; padding:10px 14px; font-size:13px; line-height:1.6; }
+  .tldr b { display:block; font-size:14px; color:var(--brand); margin-bottom:2px; }
+  @media (max-width:760px) { .tldr { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<!-- 给面试官看的项目说明：业务流、压测报告、Agent 怎么排查。静态页面，和抽奖页同站点 -->
+<header>
+  <b>抽奖平台 · 项目说明</b>
+  <nav>
+    <a href="/">← 回抽奖页</a>
+    <a id="agentLink" href="/">员工入口：Agent 排查台 →</a>
+  </nav>
+</header>
+<main>
+  <div class="toc">
+    <a href="#overview">项目概览</a>
+    <a href="#flow">抽奖业务流</a>
+    <a href="#loadtest">压测报告</a>
+    <a href="#agent">Agent 排查</a>
+    <a href="#try">怎么体验</a>
+  </div>
+
+  <section id="overview">
+    <h1>抽奖平台 + MarketPilot 排查 Agent</h1>
+    <p class="lead">一套跑在真实中间件上的营销抽奖系统，加上一个读它的数据、帮客服查"抽奖结果不对"的 Agent。</p>
+    <div class="tldr">
+      <div><b>横向扩展</b>定位到瓶颈是每次抽奖 7.4 条 Redis 命令，加本地缓存降到 1.4 条；两节点从 1.8 万到 8.3 万 QPS。<a href="#loadtest">看过程</a></div>
+      <div><b>排查 Agent</b>LangGraph 编排，结论必须引用证据；真实底座注入 7 类故障全部查对，一次约 0.004 元。<a href="#agent">看原理</a></div>
+      <div><b>一分钟体验</b><a href="/">抽奖页</a>抽一次 → 抽奖记录上点「对结果有疑问」→ 约 10 秒后收到答复；客服在 <a id="agentLink3" href="/">排查台</a>看证据和报告。</div>
+    </div>
+    <ul>
+      <li><b>抽奖平台</b>（Java 8 / Spring Boot / DDD）：活动、次数账户、抽奖策略、规则树、库存、发奖、积分返利。依赖 MySQL（分库分表）、Redis（Redisson）、RabbitMQ、Elasticsearch + canal。</li>
+      <li><b>MarketPilot</b>（TypeScript / LangGraph.js）：用户在抽奖页提反馈，Agent 沿抽奖链路 8 个阶段取证、定位断点、出报告；客服审批后经 Java 命令网关补发。</li>
+      <li>本站部署在一台 2 核 8G 的云服务器上，全部用 Docker Compose 编排；中间件只在内部网络，不对外暴露端口。</li>
+    </ul>
+  </section>
+
+  <section id="flow">
+    <h2>抽奖业务流</h2>
+    <p>用户点一次「抽奖」，底座按下面 8 个阶段走完。Agent 排查时用的也是这 8 个阶段：每段都有自己的记录和不变量，哪一段对不上，断点就在哪。</p>
+    <div class="flow">
+      <div class="stage"><span class="sid">S1</span><b>扣抽奖次数</b>活动账户总 / 月 / 日三级次数<div class="how">MySQL 事务扣减</div></div>
+      <div class="stage"><span class="sid">S2</span><b>生成抽奖订单</b>一次抽奖一笔订单<div class="how">分库分表，订单号幂等</div></div>
+      <div class="stage"><span class="sid">S3</span><b>前置责任链</b>黑名单 → 权重 → 默认<div class="how">命中即接管，决定奖池</div></div>
+      <div class="stage"><span class="sid">S4</span><b>后置规则树</b>次数锁 → 库存 → 兜底<div class="how">配置化的决策树</div></div>
+      <div class="stage"><span class="sid">S5</span><b>扣库存</b>Redis DECR + 库存位锁<div class="how">延迟队列异步回写数据库</div></div>
+      <div class="stage"><span class="sid">S6</span><b>写中奖记录</b>和发奖任务同一个事务<div class="how">本地消息表</div></div>
+      <div class="stage"><span class="sid">S7</span><b>发奖任务</b>RabbitMQ 发送；失败的留在任务表<div class="how">定时任务扫描补偿</div></div>
+      <div class="stage"><span class="sid">S8</span><b>发奖到账</b>积分入账 / 外部奖品发放<div class="how">消费端幂等</div></div>
+    </div>
+    <div class="side">
+      <div><b>拿到抽奖次数：积分兑换</b><br>下 SKU 订单 → 扣积分 → MQ 通知 → 活动账户加次数</div>
+      <div><b>拿到积分：签到返利</b><br>签到写返利订单 → MQ → 积分入账（按业务单号幂等）</div>
+    </div>
+    <h3>几个设计取舍</h3>
+    <ul>
+      <li><b>库存为什么是 DECR 加位锁</b>：DECR 保证并发下每个请求拿到的剩余数不同；位锁（每个剩余数一把 SETNX）防止库存被人工恢复或重复预热后超卖。代价是两条命令之间进程挂掉会少卖一件，营销场景接受"宁少勿多"。</li>
+      <li><b>为什么数据库库存是异步回写</b>：抽奖热路径只碰 Redis；数据库库存只用于展示和对账，通过延迟队列 + 定时任务慢慢追上。</li>
+      <li><b>为什么中奖记录和发奖任务放同一个事务</b>：保证"记了中奖就一定有发奖任务"，MQ 丢了也能靠任务表补偿重发。</li>
+    </ul>
+  </section>
+
+  <section id="loadtest">
+    <h2>压测报告：抽奖接口的瓶颈定位与横向扩展</h2>
+    <div class="note">
+      这组压测是我在<b>策略域</b>（抽奖算法、责任链、规则树、库存）上单独做的横向扩展实验，2026-11-29。
+      环境是两台 Mac：MacBook Pro（M5 Pro 18 核，跑 wrk、Nginx、MySQL、Redis 和应用节点 1）+ Mac mini（M6 12 核，跑应用节点 2），雷雳网桥直连，往返 0.33 ms。
+      <b>本站服务器是 2 核 8G、底座单实例，没有带这组实验里的本地缓存改动，所以这些数字不代表本站的容量。</b>
+    </div>
+    <p>压测接口：<code>POST /api/raffle/draw</code>（装配好的策略，走完整的责任链和规则树）。工具 wrk，每档 15～20 秒，先预热。</p>
+
+    <h3>第 1 步：找瓶颈——加节点几乎不涨</h3>
+    <p>不开本地缓存时，一次抽奖要发 <b>7.4 条 Redis 命令、1.5 条 SQL</b>，大部分是在读活动期间不会变的配置（策略、概率表、规则树、算法名）。两个节点共用一个 Redis，Redis 单线程先被打满（CPU 203%），从 1 个节点加到 2 个只从 1.24 万涨到 1.82 万。</p>
+
+    <h3>第 2 步：本地配置缓存——同样两个节点，QPS ×3.9</h3>
+    <p>把这些配置放进每个 JVM 自己的内存（TTL 60 秒，重新装配时立即清空），共享层只剩"扣库存"这件必须共享的事。每次抽奖降到 <b>1.4 条 Redis 命令、0.25 条 SQL</b>，两个节点接近线性扩展。</p>
+    <div class="bars" role="img" aria-label="并发 200 时的 QPS 对比">
+      <div class="bar"><span>无缓存 · 1 节点</span><div class="track"><div class="fill" style="width:16.7%"></div></div><span class="v">12,393</span></div>
+      <div class="bar"><span>无缓存 · 2 节点</span><div class="track"><div class="fill" style="width:24.5%"></div></div><span class="v">18,209</span></div>
+      <div class="bar"><span>本地缓存 · 1 节点</span><div class="track"><div class="fill hi" style="width:46.6%"></div></div><span class="v">34,662</span></div>
+      <div class="bar"><span>本地缓存 · 2 节点</span><div class="track"><div class="fill hi" style="width:95.9%"></div></div><span class="v">71,316</span></div>
+    </div>
+    <p class="muted">并发 200 时的 QPS。</p>
+    <div class="tw"><table>
+      <tr><th>配置</th><th class="n">并发</th><th class="n">QPS</th><th class="n">P50</th><th class="n">P99</th><th class="n">Redis 命令 / 次</th><th class="n">SQL / 次</th></tr>
+      <tr><td>无缓存 · 2 节点</td><td class="n">200</td><td class="n">18,209</td><td class="n">10.8 ms</td><td class="n">18.7 ms</td><td class="n">7.36</td><td class="n">1.5</td></tr>
+      <tr><td>无缓存 · 2 节点</td><td class="n">800</td><td class="n">16,927</td><td class="n">45.9 ms</td><td class="n">70.1 ms</td><td class="n">7.36</td><td class="n">1.5</td></tr>
+      <tr><td>本地缓存 · 2 节点</td><td class="n">200</td><td class="n">71,316</td><td class="n">2.3 ms</td><td class="n">6.2 ms</td><td class="n">1.4</td><td class="n">0.25</td></tr>
+      <tr><td>本地缓存 · 2 节点</td><td class="n">800</td><td class="n">74,353</td><td class="n">9.0 ms</td><td class="n">30.5 ms</td><td class="n">1.4</td><td class="n">0.25</td></tr>
+    </table></div>
+    <p class="muted">代价：改配置后其他节点最多 60 秒才生效。营销配置都在活动开始前定好，可以接受；要更实时就用 Redis 发布订阅广播"清缓存"。</p>
+
+    <h3>第 3 步：调参数</h3>
+    <div class="tw"><table>
+      <tr><th>配置（2 节点，并发 200）</th><th class="n">QPS</th><th class="n">P99</th></tr>
+      <tr><td>默认参数</td><td class="n">55,852</td><td class="n">7.3 ms</td></tr>
+      <tr><td>Redis io-threads 4 + Redis 连接池 64</td><td class="n">71,924</td><td class="n">6.3 ms</td></tr>
+    </table></div>
+
+    <h3>第 4 步：库存充足时（真正走 DECR + 位锁）</h3>
+    <p>前面的档位里奖品库存已经扣完，走的是"库存不足 → 兜底"。补满库存后每次抽奖多了扣减和加锁：</p>
+    <div class="tw"><table>
+      <tr><th>2 节点</th><th class="n">并发</th><th class="n">QPS</th><th class="n">P99</th></tr>
+      <tr><td>库存充足</td><td class="n">400</td><td class="n">69,075</td><td class="n">13.5 ms</td></tr>
+      <tr><td>库存充足</td><td class="n">800</td><td class="n">73,914</td><td class="n">28.2 ms</td></tr>
+    </table></div>
+
+    <h3>第 5 步：把压测机挪开</h3>
+    <p>MacBook Pro 上同时跑着 wrk、Nginx、MySQL、Redis 和一个应用节点，CPU 空闲只剩 9%。把 wrk 挪到 Mac mini 上：</p>
+    <div class="tw"><table>
+      <tr><th>部署</th><th class="n">并发</th><th class="n">QPS</th><th class="n">P50</th><th class="n">P99</th></tr>
+      <tr><td>wrk 和 Redis 都在 MacBook Pro</td><td class="n">800</td><td class="n">75,723</td><td class="n">8.9 ms</td><td class="n">29.0 ms</td></tr>
+      <tr><td>wrk 挪到 Mac mini</td><td class="n">400</td><td class="n">82,037</td><td class="n">3.1 ms</td><td class="n">8.0 ms</td></tr>
+      <tr><td>wrk 挪到 Mac mini</td><td class="n">800</td><td class="n">83,481</td><td class="n">2.9 ms</td><td class="n">7.6 ms</td></tr>
+    </table></div>
+    <p class="muted">这几档非 2xx 都是 0；wrk 在 Mac mini 上时有 151～951 个连接错误（wrk 自己建连失败，并发越高越多），占请求数 0.01%～0.08%。</p>
+
+    <h3>压测里发现的问题</h3>
+    <ul>
+      <li><b>库存回写追不上</b>：71,167 QPS 跑 15 秒，扣了 505,141 次库存，30 秒后回写队列里还是 505,141 条。定时任务每 5 秒只写回 1 条，数据库永远追不上。改法：按"策略 + 奖品"拆队列并行消费，或者把同一奖品的多条消耗合并成一条"剩余 − N"。</li>
+      <li><b>Nginx 不开 upstream keepalive</b>：并发 200 时 536,930 个请求里 511,165 个失败，短连接把本机端口耗尽。开 <code>keepalive 256</code> + HTTP/1.1 后为 0。</li>
+      <li><b>节点故障摘除</b>：并发 100 跑 30 秒，中途下线一个节点：100,812 个请求里 51 个失败（0.05%），Nginx <code>max_fails=3</code> 把它摘掉，节点恢复后自动加回。</li>
+    </ul>
+    <div class="good">策略域 226 个单元 / 集成测试全部通过（包括本地缓存的 6 个用例）。</div>
+  </section>
+
+  <section id="agent">
+    <h2>Agent 排查：结论必须有证据</h2>
+    <p>用户在抽奖页提"结果不对"，Agent 只读底座数据，按下面的流程查：</p>
+    <div class="agent">
+      <span>抽取工单（隔离节点，原文不进后续节点，防提示注入）</span><i>→</i>
+      <span>8 个阶段并发取证</span><i>→</i>
+      <span>代码按不变量定位断点</span><i>→</i>
+      <span>模型提假设、选取证点</span><i>→</i>
+      <span>引用校验</span><i>→</i>
+      <span>报告 + 处置建议</span>
+    </div>
+    <ul>
+      <li><b>模型只负责推理</b>：计数、阈值、置信度、紧急程度都由代码算；结论必须引用证据库里的证据，引用校验不过不允许下"找到根因"。</li>
+      <li><b>回给用户的话和内部原因分开</b>：售罄、黑名单、风控这类原因只给客服看，用户只收到一句通用答复。</li>
+      <li><b>唯一的写操作是补发</b>：要员工审批，走 Java 命令网关（验票 + 幂等表），执行后回读核对是否到账；重复批准会被幂等拦下。</li>
+      <li><b>可恢复</b>：checkpoint 落 Postgres；worker 被杀，另一个 worker 从断点接着跑，排查不丢。</li>
+    </ul>
+
+    <h3>效果和容量（本机 Docker，和线上同一份镜像，2026-12-02）</h3>
+    <div class="kpis">
+      <div class="kpi"><div class="v">16 / 16</div><div class="k">评测集（8 类故障 × 普通 / 干扰版）根因准确率 100%，误报 0</div></div>
+      <div class="kpi"><div class="v">7 / 7</div><div class="k">真实底座注入 F1–F7，结论全对</div></div>
+      <div class="kpi"><div class="v">50 / 50</div><div class="k">50 个排查同时提交，全部跑完，没有重复执行</div></div>
+      <div class="kpi"><div class="v">≈ 0.004 元</div><div class="k">一次真实排查的模型花费（5 次调用，约 1.5 万 Token）</div></div>
+    </div>
+    <ul>
+      <li>Agent 和抽奖是两类负载：抽奖几毫秒一次、每秒几万次；排查一次十几秒、要调五六次模型。所以 Agent 不冲 QPS，验证的是"慢、贵、会失败"时不丢、不重复、排队可预期。</li>
+      <li>8 个并发槽，50 个排查：实际用时 29.1 秒，理论下限 26.9 秒（50 × 平均单次 ÷ 8），调度额外损耗 8%；端到端 P50 15.6 秒、P95 28.0 秒。</li>
+      <li>对底座的影响：一次排查 12 次只读查询、42 条 SQL；8 个槽全满时约每秒 27 条 SQL、3 条 Redis 命令。</li>
+    </ul>
+  </section>
+
+  <section id="try">
+    <h2>怎么体验</h2>
+    <ul>
+      <li><b>当用户</b>：回<a href="/">抽奖页</a>，转盘或九宫格抽几次；在抽奖记录上点「对结果有疑问」提反馈，大约 10 秒后「我的反馈」里出现答复。</li>
+      <li><b>当客服</b>：用员工码进 <a id="agentLink2" href="/">Agent 排查台</a>，在「历史」里看刚才那条反馈的用户原话、排查过程和证据。</li>
+      <li><b>看故障排查</b>：排查台的「排查演示」页能往底座注入真实故障（发奖消息丢失、库存被改、规则树接错……），再让 Agent 查。</li>
+    </ul>
+  </section>
+</main>
+<script>
+  // 主站地址：raffle.<主站> → <主站>
+  const main = location.protocol + "//" + location.host.replace(/^raffle\./, "") + "/";
+  document.getElementById("agentLink").href = main;
+  document.getElementById("agentLink2").href = main;
+  document.getElementById("agentLink3").href = main;
+</script>
+</body>
+</html>

@@ -1,0 +1,89 @@
+# 大营销底座的三个子站点（只在叠加 docker-compose.base.yml 时挂进来）：抽奖页、运营后台、监控
+# 都要先在主站输入邀请码：gateway 的登录 cookie 带 Domain，子域名共用；没登录就跳回主站。
+# 权限分两级：抽奖页普通邀请码就能进；运营后台、监控是员工用的，要员工码（权限不够也跳回主站，主站会提示）
+# 底座应用只按白名单转发用户端和运营后台的接口，actuator、动态配置（dcc）、装配（armory）这类接口一律不对外
+
+(mp_login) {
+	forward_auth gateway:3000 {
+		uri /auth/check
+		@unauth status 401
+		handle_response @unauth {
+			redir {$MAIN_URL}/ 302
+		}
+	}
+}
+
+(mp_login_staff) {
+	forward_auth gateway:3000 {
+		uri /auth/check?role=staff
+		@unauth status 401
+		handle_response @unauth {
+			redir {$MAIN_URL}/ 302
+		}
+	}
+}
+
+(mp_headers) {
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}
+
+# 抽奖页：底座的用户端，页面直接调大营销自己的 HTTP 接口
+{$RAFFLE_ADDRESS} {
+	import mp_login
+	import mp_headers
+	@user_api path /api/v1/raffle/activity/draw /api/v1/raffle/activity/calendar_sign_rebate /api/v1/raffle/activity/is_calendar_sign_rebate /api/v1/raffle/activity/query_user_activity_account /api/v1/raffle/activity/query_sku_product_list_by_activity_id /api/v1/raffle/activity/query_user_credit_account /api/v1/raffle/activity/credit_pay_exchange_sku /api/v1/raffle/strategy/query_raffle_award_list /api/v1/raffle/strategy/query_raffle_strategy_rule_weight
+	handle @user_api {
+		reverse_proxy base-app:8098
+	}
+	# 新用户体验积分（gateway 转给 agent-adapter，走底座的返利消息入账）和用户反馈（gateway 生成工单交给 Agent，只回给用户答复）
+	handle /mp/welcome-credit {
+		rewrite * /raffle/welcome-credit
+		reverse_proxy gateway:3000
+	}
+	handle /mp/feedback* {
+		uri replace /mp/feedback /raffle/feedback
+		reverse_proxy gateway:3000
+	}
+	handle /api/* {
+		respond 404
+	}
+	handle {
+		encode gzip
+		header Cache-Control "no-cache"
+		root * /srv-raffle
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# 运营后台：big-market-erp（Ant Design Pro）
+{$ERP_ADDRESS} {
+	import mp_login_staff
+	import mp_headers
+	handle /api/v1/raffle/erp/* {
+		reverse_proxy base-app:8098
+	}
+	# 后台模板自带的「当前用户」接口原本由 mock 提供；登录已由邀请码把关，这里固定返回演示运营账号
+	handle /api/currentUser {
+		header Content-Type application/json
+		respond `{"success":true,"data":{"name":"演示运营","userid":"demo-ops","access":"admin","avatar":"https://gw.alipayobjects.com/zos/antfincdn/XAosXuNZyF/BiazfanxmamNRoxxVxka.png"}}` 200
+	}
+	handle /api/* {
+		header Content-Type application/json
+		respond `{"success":true,"data":{}}` 200
+	}
+	handle {
+		reverse_proxy erp:80
+	}
+}
+
+# 监控：Grafana 只读（匿名 Viewer），数据源是采底座应用 actuator 的 Prometheus
+{$GRAFANA_ADDRESS} {
+	import mp_login_staff
+	import mp_headers
+	reverse_proxy grafana:3000
+}

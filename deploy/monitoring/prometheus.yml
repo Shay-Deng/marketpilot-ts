@@ -1,0 +1,11 @@
+# 底座监控（2026-12-06 加入演示环境）：只采大营销应用自己通过 actuator 暴露的指标
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: big-market-app
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["base-app:8098"]
+        labels:
+          app: big-market-app
