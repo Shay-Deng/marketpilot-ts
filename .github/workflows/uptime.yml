@@ -1,6 +1,6 @@
 # 站外巡检：定时检查线上站点能不能用，失败时 GitHub 会给仓库主人发邮件（Actions 失败通知）
 # 配置（仓库 Settings → Secrets and variables → Actions）：
-#   变量 SITE_URL：线上主站地址，例如 https://marketpilotai.top；服务器停机省钱时删掉它，巡检就自动跳过、不会报警
+#   变量 SITE_URL：线上主站地址，例如 https://marketpilotai.top。服务器停机时关机脚本会把域名切到 GitHub Pages 备用页，巡检看到就自动跳过、不会报警（不用再手动删变量）
 #   密钥 UPTIME_INVITE_CODE：一个普通邀请码，用来走一遍抽奖页的真实路径；不配就只查 /healthz/deep
 name: uptime
 

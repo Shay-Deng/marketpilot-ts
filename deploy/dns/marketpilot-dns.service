@@ -1,0 +1,21 @@
+# 域名自动切换（design §部署）：开机就绪后指回本机，关机时切到 GitHub Pages 备用页。
+# 关机（包括控制台"节省停机"发出的正常关机）时 systemd 会先停这个服务，ExecStop 趁网络还在把解析切走。
+# 强制停机不会走 ExecStop；那种情况下解析还指向旧 IP，开机后 ExecStart / 定时同步会修正。
+[Unit]
+Description=MarketPilot 域名切换（开机指回本机，关机切备用页）
+Wants=network-online.target
+After=network-online.target docker.service
+ConditionPathExists=/etc/marketpilot/dns.env
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/etc/marketpilot/dns.env
+# 前面的 "-"：开机时站点迟迟不就绪也算启动成功，否则关机时不会跑 ExecStop
+ExecStart=-/usr/bin/python3 /opt/marketpilot/deploy/dns/mp-dns.py up --wait 600
+ExecStop=/usr/bin/python3 /opt/marketpilot/deploy/dns/mp-dns.py down
+TimeoutStartSec=700
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

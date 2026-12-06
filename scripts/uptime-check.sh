@@ -14,6 +14,12 @@ ACTIVITY_ID="${ACTIVITY_ID:-100301}"
 JAR="$(mktemp)"
 trap 'rm -f "$JAR"' EXIT
 
+# 服务器节省停机时，关机脚本把主域名切到了 GitHub Pages 备用页（deploy/dns）：这是预期状态，不报警
+if getent ahostsv4 "${HOST%%/*}" 2>/dev/null | awk '{print $1}' | grep -qE '^185\.199\.(108|109|110|111)\.153$'; then
+  echo "域名指向 GitHub Pages 备用页（服务器停机中），跳过巡检"
+  exit 0
+fi
+
 retry() {
   "$@" && return 0
   echo "  第一次失败，30 秒后重试"

@@ -1,0 +1,11 @@
+# 定时同步：站点就绪、解析没指向本机时补切一次（开机等待超时、强制停机后、IP 变了都靠它兜底）
+[Unit]
+Description=MarketPilot 域名解析同步
+# 关机时先停它、再停主服务（停止顺序和 After 相反），避免关机时它又把解析指回来
+After=network-online.target marketpilot-dns.service
+ConditionPathExists=/etc/marketpilot/dns.env
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/marketpilot/dns.env
+ExecStart=/usr/bin/python3 /opt/marketpilot/deploy/dns/mp-dns.py up
