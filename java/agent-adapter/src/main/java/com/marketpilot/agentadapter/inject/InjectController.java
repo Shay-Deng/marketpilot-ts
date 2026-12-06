@@ -9,9 +9,17 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class InjectController {
     private final InjectService svc;
+    private final WelcomeCreditService welcome;
 
-    public InjectController(InjectService svc) {
+    public InjectController(InjectService svc, WelcomeCreditService welcome) {
         this.svc = svc;
+        this.welcome = welcome;
+    }
+
+    // 抽奖页新用户的体验积分（每个用户只发一次）
+    @PostMapping("/agent/v1/demo/welcome-credit")
+    public java.util.Map<String, Object> welcomeCredit(@RequestBody JsonNode body) {
+        return welcome.grant(body.path("userId").asText(null));
     }
 
     @PostMapping("/agent/v1/inject")

@@ -38,9 +38,13 @@ import org.springframework.stereotype.Service;
 //      但它不开发布确认，任务表照样标成已发送，中奖记录停在 create → 撤销策略。消息丢失是底座真实存在的缺陷，不是造假数据。
 //   F2 Redis 库存被手工改小：把随机积分奖品的 Redis 库存直接 SET 成 0（数据库仍有剩余）→ 用户抽奖，抽中它时库存扣减失败、走兜底
 //   F4 规则树接错：给主规则树加一条"库存扣减成功 → 兜底"的连线并清掉底座的规则树缓存 → 用户抽奖，扣了库存却发兜底奖品
+//   F3 次数锁未解锁：一批新用户各抽一次，挑一个抽中"抽满 N 次才解锁"的奖品、被次数锁拦下走兜底的用户（底座正常行为，不改任何东西）
+//   F5 活动未装配就开放：删掉策略下所有奖品的 Redis 库存 key（模拟 Redis 迁移后没重新装配），记一条"活动重新开放"运维事件 → 抽奖，库存扣减全部失败、走兜底
 //   F6 黑名单接管：把目标用户加进策略的黑名单规则 → 抽奖
-// F2 / F4 改的是底座的共享状态，改之前先记撤销记录（agent_inject_undo），下一次注入或 reset 时恢复原样。
-// F2 / F4 需要底座日志索引（BASE_LOG_PATH）：底座不落决策表，候选奖品、规则树走了哪些节点只在日志里
+//   F7 风控中台（模拟）：风控中台是外部系统，底座没有对接。这里用适配层自己的 agent_risk_list 表充当风控中台的名单，
+//      "随机封一个账号"（列入高风险名单）→ 用户抽奖；适配层把名单生效之后的抽奖按"风险名单接管、发兜底奖品"上报
+// F2 / F4 / F5 改的是底座的共享状态，改之前先记撤销记录（agent_inject_undo），下一次注入或 reset 时恢复原样。
+// F2 / F3 / F4 / F5 需要底座日志索引（BASE_LOG_PATH）：底座不落决策表，候选奖品、规则树走了哪些节点只在日志里
 @Service
 public class InjectService {
     private static final Logger log = LoggerFactory.getLogger(InjectService.class);
@@ -51,9 +55,14 @@ public class InjectService {
     private static final String REJECT_POLICY = "marketpilot-f1-reject";
     // 发放后会回写到账状态的奖品类型（底座 UserCreditRandomAward：条件更新 award_state create → completed）
     private static final String CREDIT_AWARD_KEY = "user_credit_random";
+    // 底座 Constants.RedisKey.STRATEGY_AWARD_COUNT_KEY / STRATEGY_AWARD_COUNT_QUERY_KEY
+    private static final String STOCK_KEY = "strategy_award_count_key_";
+    private static final String STOCK_QUEUE_KEY = "strategy_award_count_query_key";
     // 底座 Constants.RedisKey.RULE_TREE_VO_KEY
     private static final String TREE_CACHE_KEY = "rule_tree_vo_key_";
     private static final List<String> ORIGINAL_BLACKLIST = List.of("user001", "user002", "user003");
+    // 风控中台（模拟）列入名单时给的原因
+    private static final String RISK_REASON = "与已知团伙共用设备 3 台";
 
     private final AdapterProperties props;
     private final BaseDb base;
@@ -77,14 +86,15 @@ public class InjectService {
 
     public synchronized Injected inject(String scenario, long seed) {
         if (!props.inject().enabled()) throw ApiException.denied("故障注入器没有打开（AGENT_INJECT_ENABLED=true 只用于测试环境）");
-        if (!List.of("F1", "F2", "F4", "F6").contains(scenario)) {
-            throw ApiException.invalid("真实底座支持注入 F1（发奖消息丢失）、F2（Redis 库存被改小）、F4（规则树接错）、F6（黑名单接管）；其余场景请用仿真底座");
+        if (!List.of("F1", "F2", "F3", "F4", "F5", "F6", "F7").contains(scenario)) {
+            throw ApiException.invalid("真实底座支持注入 F1～F7");
         }
-        if (List.of("F2", "F4").contains(scenario) && !indexer.enabled()) {
-            throw ApiException.invalid("F2 / F4 需要底座日志索引：把 BASE_LOG_PATH 指向底座的 log_info.log");
+        if (List.of("F2", "F3", "F4", "F5").contains(scenario) && !indexer.enabled()) {
+            throw ApiException.invalid("F2 / F3 / F4 / F5 需要底座日志索引：把 BASE_LOG_PATH 指向底座的 log_info.log");
         }
-        // 上一次注入改过的底座状态先恢复
+        // 上一次注入改过的底座状态先恢复，再把演练抽掉的奖品库存补满
         undo();
+        List<String> refilled = refillStock(strategyId());
         Random rnd = new Random(seed);
         String tag = Long.toString(Math.abs(rnd.nextLong()) % 1_000_000L + 1_000_000L, 36);
         String target = "mp_" + tag;
@@ -98,18 +108,71 @@ public class InjectService {
         for (String u : all) waitAccount(u);
 
         Map<String, Object> notes = new LinkedHashMap<>();
+        if (!refilled.isEmpty()) notes.put("refilledAwards", refilled);
         return switch (scenario) {
             case "F1" -> f1(target, background, notes);
             case "F2" -> f2(target, background, notes);
+            case "F3" -> f3(target, background, notes);
             case "F4" -> f4(target, background, notes);
-            default -> f6(target, background, notes);
+            case "F5" -> f5(target, background, notes);
+            case "F6" -> f6(target, background, notes);
+            default -> f7(target, background, notes);
         };
     }
 
     // 恢复注入改过的底座状态；返回恢复了几处
     public synchronized int reset() {
         if (!props.inject().enabled()) throw ApiException.denied("故障注入器没有打开（AGENT_INJECT_ENABLED=true 只用于测试环境）");
-        return undo();
+        int n = undo();
+        refillStock(strategyId());
+        return n;
+    }
+
+    // ---------- 补库存：演练的背景用户是真实抽奖，会把小奖品的库存抽光，访客就只能抽到兜底的随机积分 ----------
+    // 每次注入前（和还原时）把库存低于配置数量的奖品补满。只在测试环境（注入器打开）执行，不改底座代码和表结构。
+    // 要和底座的扣库存机制保持一致，四样一起处理：
+    //   1. 清掉这个奖品的库存回写队列（底座的 xxl-job 消费它给数据库减 1；没消费完的会在补满后把数据库扣得比 Redis 少）
+    //   2. 删掉库存位锁 key_{剩余}：底座扣库存后用剩余值 SETNX 一个锁，锁还在的剩余值不会再卖出去
+    //   3. 数据库剩余改回配置数量
+    //   4. 最后才把 Redis 剩余设回配置数量（先设的话，中间有人抽奖会撞上还没删的锁）
+    // 不记运维事件：补满后 Redis、数据库、位锁三者一致，不构成任何断点；记了反而会被关联成 F2 / F5 的"变更"
+    private List<String> refillStock(long sid) {
+        List<String> refilled = new ArrayList<>();
+        for (Map<String, Object> a : writer(0).queryForList(
+                "select award_id, award_count, award_count_surplus from strategy_award where strategy_id = ?", sid)) {
+            int awardId = ((Number) a.get("award_id")).intValue();
+            int count = ((Number) a.get("award_count")).intValue();
+            int db = ((Number) a.get("award_count_surplus")).intValue();
+            String key = STOCK_KEY + sid + "_" + awardId;
+            String rv = redis.opsForValue().get(key);
+            // Redis 里没有 key：活动没装配，不是补库存能解决的，留给装配
+            if (rv == null) continue;
+            int remaining = Integer.parseInt(rv);
+            if (!needsRefill(remaining, db, count)) continue;
+            redis.delete(STOCK_QUEUE_KEY + "_" + sid + "_" + awardId);
+            for (List<String> chunk : lockKeyChunks(key, count, 2000)) redis.delete(chunk);
+            writer(0).update("update strategy_award set award_count_surplus = award_count where strategy_id = ? and award_id = ?", sid, awardId);
+            redis.opsForValue().set(key, String.valueOf(count));
+            refilled.add(awardId + ":" + remaining + "→" + count);
+        }
+        if (!refilled.isEmpty()) log.warn("演练前补满奖品库存 {}", refilled);
+        return refilled;
+    }
+
+    // 库存低于配置数量，或者数据库和 Redis 对不上（回写队列积压）就补
+    static boolean needsRefill(int redisRemaining, int dbRemaining, int count) {
+        return redisRemaining < count || dbRemaining < count;
+    }
+
+    // 位锁 key_{0..count-1}，按批次分好，一次 DEL 不要太大
+    static List<List<String>> lockKeyChunks(String key, int count, int size) {
+        List<List<String>> out = new ArrayList<>();
+        for (int from = 0; from < count; from += size) {
+            List<String> chunk = new ArrayList<>();
+            for (int n = from; n < Math.min(count, from + size); n++) chunk.add(key + "_" + n);
+            out.add(chunk);
+        }
+        return out;
     }
 
     private int undo() {
@@ -125,6 +188,8 @@ public class InjectService {
                     ops("ev-" + UUID.randomUUID().toString().substring(0, 8), LocalDateTime.now(base.zone()), "REDIS_STOCK_MANUAL_EDIT", "redis:" + target,
                             "恢复：把 " + target + " 改回 " + original);
                 }
+                // F5 的恢复：相当于重新装配，把库存 key 原样放回去（不记"装配"运维事件，免得下一次 F5 的"开放前没有装配"关联不上）
+                case "REDIS_RESTORE" -> redis.opsForValue().set(target, original);
                 case "TREE_LINE" -> {
                     String[] l = original.split("\\|");
                     writer(0).update("delete from rule_tree_node_line where tree_id = ? and rule_node_from = ? and rule_limit_value = ? and rule_node_to = ?", target, l[0], l[1], l[2]);
@@ -241,6 +306,132 @@ public class InjectService {
                 "用户 " + chosen + " 反馈：刚才在活动 " + ACTIVITY_ID + " 抽奖，页面提示中奖了，结果到手的只是保底的随机积分，请帮忙查一下。",
                 Map.of("verdict", "ROOT_CAUSE_FOUND", "stage", "S4", "code", "TREE_MISWIRED", "keyEvidence", List.of("BREAK", "CONFIG_DEFECT", "CHANGE")),
                 Instant.now().toString(), notes);
+    }
+
+    private Injected f3(String target, List<String> background, Map<String, Object> notes) {
+        // 新用户今天的抽奖次数少，抽中带次数锁的奖品时会被拦下、走兜底：抽满 2 次 / 3 次才解锁的两个奖品各 3%，
+        // 第 1 次抽中哪个都会被拦，第 2 次抽中"抽满 3 次"那个也会被拦。每人只抽 2 次（第 3 次会碰上底座种子缺陷 tree_lock_3 的路径）。
+        // 候选奖品按概率抽，一批人不一定有人中，就再加一批新用户，最多 200 人
+        List<String> users = new ArrayList<>();
+        users.add(target);
+        users.addAll(background);
+        String luck = luckAwardId(strategyId());
+        String chosen = firstQuotaLocked(users, luck);
+        int drawn = users.size();
+        for (int batch = 1; chosen == null && batch <= 10; batch++) {
+            List<String> more = new ArrayList<>();
+            for (int i = 1; i <= 20; i++) more.add(target + "_q" + batch + "_" + i);
+            for (String u : more) recharge(u);
+            for (String u : more) waitAccount(u);
+            chosen = firstQuotaLocked(more, luck);
+            drawn += more.size();
+        }
+        if (chosen == null) throw new IllegalStateException("抽了 " + drawn + " 个新用户都没有抽中带次数锁的奖品，换个 seed 重试");
+        List<Map<String, Object>> ds = awaitDecisions(chosen, 2);
+        notes.put("drawnUsers", drawn);
+        notes.put("targetDecisions", ds.stream().map(d -> d.get("candidate_award_id") + "→" + d.get("award_id") + " [" + d.get("tree_path") + "]").toList());
+        return new Injected("F3", chosen, String.valueOf(ACTIVITY_ID),
+                "用户 " + chosen + " 反馈：刚参加活动 " + ACTIVITY_ID + "，抽了两次都只拿到保底的随机积分，想知道是不是系统出了问题、为什么没抽到别的奖品。",
+                Map.of("verdict", "NO_ISSUE", "code", "QUOTA_LOCK_FALLBACK", "keyEvidence", List.of("EXPECTED_OUTCOME")),
+                Instant.now().toString(), notes);
+    }
+
+    // 每人抽两次，返回第一个被次数锁拦下走兜底、而且两次拿到的都是兜底奖品的用户（和工单"只拿到随机积分"对得上）
+    private String firstQuotaLocked(List<String> users, String luck) {
+        for (String u : users) {
+            draw(u);
+            draw(u);
+        }
+        for (String u : users) {
+            List<Map<String, Object>> ds = awaitDecisions(u, 2);
+            if (ds.stream().anyMatch(InjectService::quotaLocked) && ds.stream().allMatch(d -> luck.equals(String.valueOf(d.get("award_id"))))) return u;
+        }
+        return null;
+    }
+
+    private Injected f5(String target, List<String> background, Map<String, Object> notes) {
+        long sid = strategyId();
+        List<String> removed = new ArrayList<>();
+        // 删库存 key 之前先记撤销记录：恢复成删除前的准确值（底座扣库存的位锁按剩余值加，换个值会撞上已有的锁）
+        for (Integer awardId : awardKeys(sid).keySet()) {
+            String key = "strategy_award_count_key_" + sid + "_" + awardId;
+            String original = redis.opsForValue().get(key);
+            if (original == null) continue;
+            undoRecord("REDIS_RESTORE", key, original);
+            redis.delete(key);
+            removed.add(key);
+        }
+        if (removed.isEmpty()) throw new IllegalStateException("策略 " + sid + " 在 Redis 里没有库存 key，活动本来就没装配");
+        ops("ev-" + UUID.randomUUID().toString().substring(0, 8), LocalDateTime.now(base.zone()), "ACTIVITY_OPENED", "activity:" + ACTIVITY_ID,
+                "Redis 迁移完成，重新开放活动 " + ACTIVITY_ID + " 的抽奖入口");
+        sleep(200);
+
+        // 目标用户连抽 3 次，其他用户各抽 1 次：没有库存 key，扣减全部失败、走兜底
+        for (int i = 0; i < 3; i++) draw(target);
+        for (String u : background) draw(u);
+        List<String> users = new ArrayList<>();
+        users.add(target);
+        users.addAll(background);
+        String chosen = null;
+        for (String u : users) {
+            List<Map<String, Object>> uds = awaitDecisions(u, u.equals(target) ? 3 : 1);
+            if (uds.stream().anyMatch(d -> String.valueOf(d.get("tree_path")).contains("rule_stock:0000")) && uds.stream().noneMatch(InjectService::lockPassToFallback)) {
+                chosen = u;
+                break;
+            }
+        }
+        if (chosen == null) throw new IllegalStateException("没有用户走到库存扣减，换个 seed 重试");
+        notes.put("removedKeys", removed);
+        notes.put("targetDecisions", awaitDecisions(chosen, 1).stream().map(d -> d.get("candidate_award_id") + "→" + d.get("award_id") + " [" + d.get("tree_path") + "]").toList());
+        return new Injected("F5", chosen, String.valueOf(ACTIVITY_ID),
+                "用户 " + chosen + " 反馈：活动 " + ACTIVITY_ID + " 刚重新开放，抽了几次拿到的都是保底的随机积分，别的奖品一个都抽不到，请帮忙查一下。",
+                Map.of("verdict", "ROOT_CAUSE_FOUND", "stage", "S5", "code", "ASSEMBLY_MISSING", "keyEvidence", List.of("BREAK", "STAGE_STATS", "CHANGE")),
+                Instant.now().toString(), notes);
+    }
+
+    private Injected f7(String target, List<String> background, Map<String, Object> notes) {
+        // 风控中台（模拟）随机封一个账号：列入高风险名单后抽两次。名单生效后适配层按"风险名单接管、发兜底奖品"上报，
+        // 底座本身没有对接风控，若真实发出的不是兜底奖品，两边对不上，就把这个账号移出名单、换下一个
+        String luck = luckAwardId(strategyId());
+        List<String> users = new ArrayList<>();
+        users.add(target);
+        users.addAll(background);
+        String chosen = null;
+        for (String u : users) {
+            own.jdbc().update("insert into agent_risk_list (activity_id, user_id, risk_level, listed_time, reason) values (?, ?, 'HIGH', ?, ?)",
+                    ACTIVITY_ID, u, LocalDateTime.now(base.zone()), RISK_REASON);
+            sleep(100);
+            String a = draw(u).path("awardId").asText();
+            String b = draw(u).path("awardId").asText();
+            if (luck.equals(a) && luck.equals(b)) {
+                chosen = u;
+                break;
+            }
+            own.jdbc().update("delete from agent_risk_list where activity_id = ? and user_id = ?", ACTIVITY_ID, u);
+        }
+        if (chosen == null) throw new IllegalStateException("候选账号抽到的都不是兜底奖品，换个 seed 重试");
+        // 其他用户的正常流量
+        for (String u : users) if (!u.equals(chosen)) draw(u);
+        notes.put("riskList", Map.of("userId", chosen, "level", "HIGH", "reason", RISK_REASON));
+        return new Injected("F7", chosen, String.valueOf(ACTIVITY_ID),
+                "用户 " + chosen + " 反馈：在活动 " + ACTIVITY_ID + " 抽了两次都只拿到随机积分，别人都能抽到好东西，怀疑被针对了，请帮忙查一下。",
+                Map.of("verdict", "NO_ISSUE", "code", "RISK_LIST_TAKEOVER", "keyEvidence", List.of("EXPECTED_OUTCOME")),
+                Instant.now().toString(), notes);
+    }
+
+    // 兜底奖品：规则树兜底节点的配置值形如 101:1,100
+    private String luckAwardId(long sid) {
+        List<String> v = base.config().queryForList(
+                "select n.rule_value from rule_tree_node n join strategy_award a on a.rule_models = n.tree_id where a.strategy_id = ? and n.rule_key = 'rule_luck_award' limit 1",
+                String.class, sid);
+        if (v.isEmpty() || v.get(0) == null) throw new IllegalStateException("策略 " + sid + " 没有兜底奖品配置");
+        return v.get(0).split(":")[0];
+    }
+
+    // 次数锁拦截（rule_lock 接管）后走兜底
+    private static boolean quotaLocked(Map<String, Object> d) {
+        String p = String.valueOf(d.get("tree_path"));
+        return p.contains("rule_lock:0001") && p.contains("rule_luck_award");
     }
 
     // 库存扣减失败（rule_stock 放行）且候选是指定奖品

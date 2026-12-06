@@ -14,6 +14,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -34,6 +35,8 @@ import org.springframework.stereotype.Service;
 //   S8 入账：底座发积分只改账户余额、不落逐笔流水，中奖记录 completed 与加积分在同一事务，视为入账记录
 @Service
 public class ReadService {
+    // 发放后会把中奖记录改成 completed 的奖品类型（底座 UserCreditRandomAward）
+    private static final String CREDIT_AWARD_KEY = "user_credit_random";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final BaseDb base;
@@ -256,7 +259,12 @@ public class ReadService {
             boolean takeover;
             String awardId = null;
             DrawLogParser.Decision ld = logged.get((String) o.get("order_id"));
-            if (ld != null && ld.chainNode() != null) {
+            if (risk != null && !((LocalDateTime) o.get("order_time")).isBefore((LocalDateTime) risk.get("listed_time"))) {
+                // 风控中台（模拟）：底座没有风险名单节点，名单在适配层自己的表里；名单生效之后的抽奖按"风险名单接管、发兜底奖品"上报
+                node = "RISK_LIST";
+                takeover = true;
+                awardId = luck;
+            } else if (ld != null && ld.chainNode() != null) {
                 // 底座日志里的真实决策：黑名单、权重接管后直接返回，不进规则树
                 node = ld.chainNode();
                 takeover = ld.takeover();
@@ -265,10 +273,6 @@ public class ReadService {
                 node = "BLACKLIST";
                 takeover = true;
                 awardId = bl.awardId();
-            } else if (risk != null) {
-                node = "RISK_LIST";
-                takeover = true;
-                awardId = luck;
             } else if (weightMin != null && used >= weightMin) {
                 node = "WEIGHT";
                 takeover = false;
@@ -285,7 +289,9 @@ public class ReadService {
 
     public Map<String, Object> treeDecision(String userId, String activityId, String from, String to) {
         Activity act = activity(activityId);
-        boolean takenOver = blacklist(act.strategyId()).users().contains(userId) || riskRow(userId, activityId) != null;
+        boolean takenOver = blacklist(act.strategyId()).users().contains(userId);
+        Map<String, Object> risk = riskRow(userId, activityId);
+        LocalDateTime listedAt = risk == null ? null : (LocalDateTime) risk.get("listed_time");
         Map<String, DrawLogParser.Decision> logged = loggedDecisions(userId, activityId, from, to);
         List<Map<String, Object>> decisions = new ArrayList<>();
         Map<String, String> treeOfAward = new HashMap<>();
@@ -295,6 +301,8 @@ public class ReadService {
                 },
                 act.strategyId());
         for (Map<String, Object> r : awardRows(userId, activityId, from, to)) {
+            // 风控中台（模拟）名单生效之后的单在责任链被接管，不进规则树
+            if (listedAt != null && !((LocalDateTime) r.get("award_time")).isBefore(listedAt)) continue;
             DrawLogParser.Decision ld = logged.get((String) r.get("order_id"));
             if (ld != null && ld.chainNode() != null) {
                 // 责任链接管的单不进规则树
@@ -384,7 +392,9 @@ public class ReadService {
         boolean blacklisted = bl.users().contains(userId);
         Map<String, DrawLogParser.Decision> logged = loggedDecisions(userId, activityId, from, to);
         List<Map<String, Object>> records = new ArrayList<>();
-        for (Map<String, Object> r : awardRows(userId, activityId, from, to)) {
+        List<Map<String, Object>> rows = awardRows(userId, activityId, from, to);
+        Map<String, Delivery> delivered = deliveries(userId, rows, from, to);
+        for (Map<String, Object> r : rows) {
             String awardId = String.valueOf(r.get("award_id"));
             DrawLogParser.Decision ld = logged.get((String) r.get("order_id"));
             // 有日志决策时：走了兜底节点，或被黑名单接管，才是兜底奖品
@@ -395,7 +405,7 @@ public class ReadService {
                     "orderId", r.get("order_id"),
                     "awardId", awardId,
                     "at", base.iso((LocalDateTime) r.get("award_time")),
-                    "state", "completed".equals(r.get("award_state")) ? "COMPLETED" : "CREATE",
+                    "state", "COMPLETED".equals(delivered.get((String) r.get("order_id")).state()) ? "COMPLETED" : "CREATE",
                     "isFallback", fallback));
         }
         return ordered("dataAsOf", now(), "records", records);
@@ -404,47 +414,91 @@ public class ReadService {
     // ---------- S7 发奖任务 ----------
 
     public Map<String, Object> awardTask(String userId, String activityId, String from, String to) {
-        Map<String, Map<String, Object>> recordByOrder = new HashMap<>();
-        for (Map<String, Object> r : awardRows(userId, activityId, from, to)) recordByOrder.put((String) r.get("order_id"), r);
+        List<Map<String, Object>> rows = awardRows(userId, activityId, from, to);
+        Map<String, Delivery> delivered = deliveries(userId, rows, from, to);
         List<Map<String, Object>> tasks = new ArrayList<>();
-        if (recordByOrder.isEmpty()) return ordered("dataAsOf", now(), "tasks", tasks);
-        // 任务可能比中奖时间稍晚创建，窗口右端放宽 1 小时
-        List<Map<String, Object>> rows = base.shardOf(userId).queryForList(
-                "select message_id, message, state, create_time, update_time from task "
-                        + "where user_id = ? and topic = 'send_award' and create_time >= ? and create_time < ? order by create_time",
-                userId, base.local(from), base.local(to).plusHours(1));
-        for (Map<String, Object> t : rows) {
-            JsonNode data = parse((String) t.get("message")).path("data");
-            String orderId = data.path("orderId").asText();
-            Map<String, Object> rec = recordByOrder.get(orderId);
-            if (rec == null) continue;
-            String state = "completed".equals(rec.get("award_state")) ? "COMPLETED" : "fail".equals(t.get("state")) ? "FAIL" : "CREATE";
+        for (Map<String, Object> r : rows) {
+            Delivery d = delivered.get((String) r.get("order_id"));
+            if (d.taskId() == null) continue;
             tasks.add(ordered(
-                    "taskId", String.valueOf(t.get("message_id")),
-                    "orderId", orderId,
-                    "awardId", data.path("awardId").asText(),
-                    "createdAt", base.iso((LocalDateTime) t.get("create_time")),
-                    // 到账时间取中奖记录的更新时间，没到账取任务自己的更新时间
-                    "updatedAt", base.iso((LocalDateTime) ("COMPLETED".equals(state) ? rec.get("update_time") : t.get("update_time"))),
-                    "state", state,
+                    "taskId", d.taskId(),
+                    "orderId", r.get("order_id"),
+                    "awardId", String.valueOf(r.get("award_id")),
+                    "createdAt", base.iso(d.createdAt()),
+                    "updatedAt", base.iso(d.at()),
+                    "state", d.state(),
                     "retryCount", 0));
         }
+        tasks.sort(Comparator.comparing(t -> (String) t.get("createdAt")));
         return ordered("dataAsOf", now(), "tasks", tasks);
+    }
+
+    // 发放后会回写中奖记录的奖品（积分类）
+    private Set<Integer> creditAwardIds() {
+        return new HashSet<>(base.config().queryForList("select award_id from award where award_key = ?", Integer.class, CREDIT_AWARD_KEY));
+    }
+
+    // 一笔中奖的发放状态
+    private record Delivery(String taskId, LocalDateTime createdAt, String state, LocalDateTime at) {}
+
+    // 每笔中奖是否到账：
+    //   积分类奖品（user_credit_random）发放后底座会把中奖记录改成 completed，以中奖记录为准；
+    //     发奖任务 completed 只说明消息已投递，消费端失败（F1）时任务是 completed、中奖记录仍是 create
+    //   其他奖品（openai_use_count / openai_model）调外部接口发放，底座发完不回写中奖记录（一直是 create），
+    //     只能以发奖任务表为准；消费端失败在只读数据里看不出来，这是底座数据的边界，F1 只注入积分类奖品
+    private Map<String, Delivery> deliveries(String userId, List<Map<String, Object>> awards, String from, String to) {
+        Map<String, Delivery> out = new HashMap<>();
+        if (awards.isEmpty()) return out;
+        Set<Integer> credit = creditAwardIds();
+        Map<String, Map<String, Object>> taskByOrder = new HashMap<>();
+        // 任务可能比中奖时间稍晚创建，窗口右端放宽 1 小时
+        for (Map<String, Object> t : base.shardOf(userId).queryForList(
+                "select message_id, message, state, create_time, update_time from task "
+                        + "where user_id = ? and topic = 'send_award' and create_time >= ? and create_time < ? order by create_time",
+                userId, base.local(from), base.local(to).plusHours(1))) {
+            taskByOrder.put(parse((String) t.get("message")).path("data").path("orderId").asText(), t);
+        }
+        for (Map<String, Object> r : awards) {
+            String orderId = (String) r.get("order_id");
+            Map<String, Object> t = taskByOrder.get(orderId);
+            String taskState = t == null ? null : (String) t.get("state");
+            boolean isCredit = credit.contains(((Number) r.get("award_id")).intValue());
+            String state;
+            LocalDateTime at;
+            if (isCredit && "completed".equals(r.get("award_state"))) {
+                state = "COMPLETED";
+                // 到账时间取中奖记录的更新时间
+                at = (LocalDateTime) r.get("update_time");
+            } else if (!isCredit && "completed".equals(taskState)) {
+                state = "COMPLETED";
+                at = (LocalDateTime) t.get("update_time");
+            } else {
+                state = "fail".equals(taskState) ? "FAIL" : "CREATE";
+                at = t == null ? null : (LocalDateTime) t.get("update_time");
+            }
+            out.put(orderId, new Delivery(
+                    t == null ? null : String.valueOf(t.get("message_id")),
+                    t == null ? null : (LocalDateTime) t.get("create_time"),
+                    state, at));
+        }
+        return out;
     }
 
     // ---------- S8 发奖结果 ----------
 
     public Map<String, Object> rewardLedger(String userId, String activityId, String from, String to) {
         List<Map<String, Object>> entries = new ArrayList<>();
-        for (Map<String, Object> r : awardRows(userId, activityId, from, to)) {
-            if (!"completed".equals(r.get("award_state"))) continue;
+        List<Map<String, Object>> rows = awardRows(userId, activityId, from, to);
+        Map<String, Delivery> delivered = deliveries(userId, rows, from, to);
+        for (Map<String, Object> r : rows) {
+            Delivery d = delivered.get((String) r.get("order_id"));
+            if (!"COMPLETED".equals(d.state())) continue;
             entries.add(ordered(
                     "ledgerId", "L-" + r.get("order_id"),
                     "orderId", r.get("order_id"),
                     "awardId", String.valueOf(r.get("award_id")),
-                    "at", base.iso((LocalDateTime) r.get("update_time")),
-                    // 底座不记逐笔金额（随机积分只加到账户余额上）
-                    "amount", 0));
+                    // 底座不记逐笔金额（随机积分只加到账户余额上），所以不给 amount，不拿 0 冒充
+                    "at", base.iso(d.at())));
         }
         return ordered("dataAsOf", now(), "entries", entries);
     }
@@ -571,6 +625,7 @@ public class ReadService {
         Set<String> bad = new HashSet<>();
         String definition;
         LocalDateTime stuckBefore = LocalDateTime.now(base.zone()).minusMinutes(props.awardTaskTimeoutMin());
+        Set<Integer> creditIds = "S7".equals(stage) ? creditAwardIds() : Set.of();
         for (int d = 1; d <= base.router().dbCount(); d++) {
             JdbcTemplate db = base.shard(d);
             for (int tb = 0; tb < base.router().tbCount(); tb++) {
@@ -594,9 +649,12 @@ public class ReadService {
                     default -> {
                         total.addAll(awardUsers(db, suffix, aid, f, t, ""));
                         if ("S7".equals(stage)) {
-                            bad.addAll(db.queryForList("select distinct user_id from user_award_record" + suffix
-                                    + " where activity_id = ? and award_time >= ? and award_time < ? and award_state = 'create' and award_time < ?",
-                                    String.class, aid, f, t, stuckBefore));
+                            // 只看积分类奖品：其他奖品底座不回写中奖记录，create 不代表没到账
+                            for (Integer awardId : creditIds) {
+                                bad.addAll(db.queryForList("select distinct user_id from user_award_record" + suffix
+                                        + " where activity_id = ? and award_id = ? and award_time >= ? and award_time < ? and award_state = 'create' and award_time < ?",
+                                        String.class, aid, awardId, f, t, stuckBefore));
+                            }
                         }
                     }
                 }
@@ -605,7 +663,7 @@ public class ReadService {
         definition = switch (stage) {
             case "S2" -> "抽奖单已使用但没有中奖记录的用户";
             case "S6" -> "有中奖记录但没有发奖任务的用户";
-            case "S7" -> "中奖超过 " + props.awardTaskTimeoutMin() + " 分钟仍未到账（中奖记录仍为 create）的用户";
+            case "S7" -> "积分奖品中奖超过 " + props.awardTaskTimeoutMin() + " 分钟仍未到账（中奖记录仍为 create）的用户；OpenAI 类奖品底座不回写到账状态，不计入";
             case "S1" -> "底座在同一事务里扣次数和写抽奖单，不会出现扣了次数没订单；固定为 0";
             default -> "该阶段在真实底座上没有逐用户的异常口径（S3/S4/S5 需要开启底座日志索引 BASE_LOG_PATH，S8 与 S7 同事务）；固定为 0";
         };
