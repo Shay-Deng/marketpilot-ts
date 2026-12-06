@@ -1057,3 +1057,11 @@ S5 的"Redis 库存减少量 = 扣减流水条数"是按奖品对账的全局状
 - 原计划是建 RAM 子账号、由人把 AccessKey 放到服务器上。改成实例 RAM 角色后，不需要任何长期密钥，用户同意了。之前建的子账号 `marketpilot-dns` 没有 AccessKey，也用不上。
 - 免费版 TTL 最小 10 分钟，所以切换最多要 10 分钟才对所有人生效。
 - 没配 `www`。
+
+**实测（2026-12-07 凌晨，北京时间 3 点左右）**
+- `down --hold`：权威 DNS 立刻变成 Pages 的 4 个地址，子域名暂停；公共 DNS 约 10 分钟内跟上。服务器上跑巡检脚本，输出"跳过巡检"，退出码 0。
+- GitHub Pages 证书：先删掉自定义域名再加回去，触发签发，几分钟后 `approved`（到期 2027-03-06），然后打开强制 HTTPS。4 个 Pages 地址都返回 `CN=marketpilotai.top` 证书，页面是备用页；http 会 301 到 https。
+- `release`：4 条记录切回 8.217.231.203，多出来的 3 条 Pages 记录已删除。
+- 用 `systemctl stop` / `start` 再走一遍关机、开机路径，都正常（日志在 `journalctl -u marketpilot-dns`）。
+- 切回后：`/healthz/deep` 7 项全部 ok，GitHub 上手动触发巡检通过（抽奖接口 code=0000）。
+- 已知限制：Pages 证书要续期时，域名得指向 GitHub 才能续上。如果服务器一直开着超过证书有效期，下次停机切过去时，备用页可能要等 GitHub 重新签证书（几分钟到一小时）。到时候在仓库 Settings → Pages 里把自定义域名删掉再加回去，就能立刻触发签发。
