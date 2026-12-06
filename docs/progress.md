@@ -1016,3 +1016,11 @@ S5 的"Redis 库存减少量 = 扣减流水条数"是按奖品对账的全局状
   - 无头浏览器走了一遍：用户抽奖 → 反馈 → 收到答复 → 员工看到用户原话、证据、报告；运营后台能进。
   - 三个子站点证书正常。
   - GitHub 上手动触发 uptime workflow 成功。
+
+## 静态备用页上线到 GitHub Pages（2026-12-06，已上线）
+
+- 用户同意建公开仓库：https://github.com/Shay-Deng/marketpilot-demo ，Pages 地址 https://shay-deng.github.io/marketpilot-demo/ 。
+- 仓库里只有备用页：index.html（说明页 + "在线演示未开启"提示）、3 张截图、README、.nojekyll，没有任何源码。发布前扫过，没有 IP、邮箱、邀请码，也没有课程品牌。
+- `scripts/publish-fallback.sh`：重新生成并发布。每次是一个全新提交，强推覆盖，不留历史。提交作者用 GitHub noreply 邮箱。
+- 验证：Pages 返回 200，桌面和手机都能正常显示，3 张图都能加载，手机上不横向溢出。
+- 还没做：域名 marketpilotai.top 的切换（开机指向服务器、停机指向 Pages）。要做 DNS 解析，AccessKey 由你直接放到服务器上，不经过聊天。
