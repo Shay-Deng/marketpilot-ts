@@ -1002,3 +1002,17 @@ S5 的"Redis 库存减少量 = 扣减流水条数"是按奖品对账的全局状
 - 底座侧容器标准输出日志封顶：json-file 单文件 50M、留 3 个。
 - 底座日志文件用部署覆盖 `java/base-env/base-app/logback-deploy.xml`（`-Dlogging.config` 指过去，底座仓库不动）：单文件 50M、保留 3 天、info 总量 500M、error 200M，启动时就按上限清理。格式和文件名不变，agent-adapter 的决策索引照常工作（F1–F7 7/7）。本机日志从约 10G 降到 592M。日志不能全关：Agent 查 S3/S4 时读的就是这份日志。
 - `/healthz/deep` 加磁盘余量检查：低于 `DISK_MIN_FREE_GB`（默认 3G）报警，巡检会在写满之前发邮件。
+
+## 部署到线上（2026-12-06，已上线并验收）
+
+- 提交 10 个，推到 GitHub，CI 全绿。代码用 `git archive HEAD` 传到服务器。
+- 服务器 `.env` 新增 SHOWCASE_HOST、BIG_MARKET_ERP_HOME（空目录占位）、GRAFANA_ADMIN_PASSWORD、STAFF_CODES，随机值都在服务器上生成。员工码看服务器：`ssh marketpilot "grep ^STAFF_CODES= /opt/marketpilot/.env"`。原来的 INVITE_CODES 从此是普通用户码。
+- 运营后台镜像在本机构建：构建阶段跑在本机原生平台，出 amd64 镜像，`docker save | ssh docker load` 传上去，服务器上不跑前端构建（只剩约 1.6G 可用内存）。其余镜像在服务器上按顺序构建，共 2.5 分钟。以后重新部署用 `up -d`，不要加 `--build`，否则会在服务器上重建运营后台。
+- 底座 `docs/dev-ops/curl` 已传到 `/opt/big-market/docs/dev-ops/`。es-init 建好两个索引，回填 115 条订单（抽奖单 62、参与单 53），ES 试用许可证已开（到期 2027-01-05）。
+- 验收（公网 https://8-217-231-203.sslip.io）：
+  - `/healthz/deep` 7 项全部 ok。
+  - accept-prod.sh 全部通过（SIGTERM 接手、无重复执行、SSE 连续）。
+  - accept-real-base.mjs：F1–F7 7/7，补发审批、回读到账、重复批准被幂等拦下。
+  - 无头浏览器走了一遍：用户抽奖 → 反馈 → 收到答复 → 员工看到用户原话、证据、报告；运营后台能进。
+  - 三个子站点证书正常。
+  - GitHub 上手动触发 uptime workflow 成功。
