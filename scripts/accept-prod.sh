@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # 生产部署验收（plan.md M8）：就绪、邀请码 401、跑一次 F1，并在运行中对持有租约的 worker 发 SIGTERM，确认被另一个 worker 接手
-# 用法：scripts/accept-prod.sh <站点地址> <邀请码>
+# 用法：scripts/accept-prod.sh <站点地址> <员工码>（配了 STAFF_CODES 时要用员工码；排查接口是员工权限）
 #   例：scripts/accept-prod.sh https://demo.example.com mp-demo-1
 # 需要在部署机上运行（要 docker exec 查库和发信号）；compose 项目名为 marketpilot
 set -euo pipefail
 
 BASE="${1:?站点地址，例如 https://demo.example.com}"
-CODE="${2:?邀请码}"
+CODE="${2:?员工码}"
 PG="marketpilot-postgres-1"
 JAR="$(mktemp)"
 SSE="$(mktemp)"

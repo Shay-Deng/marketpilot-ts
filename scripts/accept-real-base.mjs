@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// 真实底座验收：在大营销上注入 F1 / F2 / F4 / F6 → 提交排查 → 核对结论 → F1 的补发走审批卡（试执行 → 批准 → 回读）→ 重复批准幂等 → 恢复底座
-// 用法：node scripts/accept-real-base.mjs [gateway 地址] [邀请码] [轮数]
+// 真实底座验收：在大营销上注入 F1～F7（F7 风控中台由适配层模拟）→ 提交排查 → 核对结论 → F1 的补发走审批卡（试执行 → 批准 → 回读）→ 重复批准幂等 → 恢复底座
+// 用法：node scripts/accept-real-base.mjs [gateway 地址] [员工码] [轮数]（配了 STAFF_CODES 时要用员工码）
 //   本机：node scripts/accept-real-base.mjs http://127.0.0.1:3000
 //   线上：node scripts/accept-real-base.mjs https://demo.example.com/api mp-demo-1 3
-// 前提：gateway / worker 配了 AGENT_ADAPTER_URL，agent-adapter 打开了注入器（AGENT_INJECT_ENABLED=true），F2 / F4 还要配 BASE_LOG_PATH
+// 前提：gateway / worker 配了 AGENT_ADAPTER_URL，agent-adapter 打开了注入器（AGENT_INJECT_ENABLED=true），F2 / F3 / F4 / F5 还要配 BASE_LOG_PATH
 
 const BASE = (process.argv[2] ?? "http://127.0.0.1:3000").replace(/\/+$/, "");
 const CODE = process.argv[3] ?? "";
@@ -53,10 +53,10 @@ if (!status.configured) throw new Error("gateway 没有配置真实底座（AGEN
 if (!status.health?.injectEnabled) throw new Error("agent-adapter 没有打开注入器（AGENT_INJECT_ENABLED=true）");
 ok(`真实底座在线：MySQL ${status.health.baseMysql} · Redis ${status.health.redis} · ES ${status.health.es} · 发奖消费者 ${status.health.sendAwardConsumers}`);
 
-// F2 / F4 需要底座日志索引（agent-adapter 配了 BASE_LOG_PATH）；没配就跳过
+// F2 / F3 / F4 / F5 需要底座日志索引（agent-adapter 配了 BASE_LOG_PATH）；没配就跳过
 const logIndexed = status.health.decisionLog?.enabled === true;
-if (!logIndexed) console.log("⚠️ agent-adapter 没有配 BASE_LOG_PATH，跳过 F2 / F4");
-const SCENARIOS = (status.scenarios ?? []).map((s) => s.id).filter((id) => logIndexed || !["F2", "F4"].includes(id));
+if (!logIndexed) console.log("⚠️ agent-adapter 没有配 BASE_LOG_PATH，跳过 F2 / F3 / F4 / F5");
+const SCENARIOS = (status.scenarios ?? []).map((s) => s.id).filter((id) => logIndexed || !["F2", "F3", "F4", "F5"].includes(id));
 const tally = Object.fromEntries(SCENARIOS.map((id) => [id, [0, 0]]));
 for (let round = 1; round <= ROUNDS; round++) {
   for (const scenario of SCENARIOS) {

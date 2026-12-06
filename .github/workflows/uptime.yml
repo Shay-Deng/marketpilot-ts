@@ -1,0 +1,39 @@
+# 站外巡检：定时检查线上站点能不能用，失败时 GitHub 会给仓库主人发邮件（Actions 失败通知）
+# 配置（仓库 Settings → Secrets and variables → Actions）：
+#   变量 SITE_URL：线上主站地址，例如 https://8-217-231-203.sslip.io；服务器停机省钱时删掉它，巡检就自动跳过、不会报警
+#   密钥 UPTIME_INVITE_CODE：一个普通邀请码，用来走一遍抽奖页的真实路径；不配就只查 /healthz/deep
+name: uptime
+
+on:
+  schedule:
+    # 北京时间 8:00～24:00 每 30 分钟一次（cron 用 UTC）；私有仓库每月约 1000 分钟，在免费额度内
+    - cron: "*/30 0-15 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/uptime-check.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Check site
+        if: ${{ vars.SITE_URL != '' }}
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+          INVITE_CODE: ${{ secrets.UPTIME_INVITE_CODE }}
+        run: bash scripts/uptime-check.sh
+
+      - name: Skipped
+        if: ${{ vars.SITE_URL == '' }}
+        run: echo "没配 SITE_URL（服务器停机中），跳过巡检"
