@@ -18,7 +18,7 @@ touch "$WORK/.nojekyll"
 cat > "$WORK/README.md" <<'EOF'
 # 抽奖平台 + MarketPilot 排查 Agent · 静态备用页
 
-在线演示环境按需开机。这里是项目说明和真实运行截图：打开 GitHub Pages 地址查看。
+项目说明和真实运行截图：打开 GitHub Pages 地址查看。
 EOF
 
 cd "$WORK"

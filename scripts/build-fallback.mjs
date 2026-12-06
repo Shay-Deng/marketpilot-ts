@@ -1,5 +1,5 @@
 // 生成静态备用页（服务器停机省钱时，域名指过去）：以 deploy/raffle/about.html 为底稿，
-// 顶部加"演示环境未开启"的提示和真实运行截图，去掉依赖线上站点的链接。
+// 顶部加真实运行截图，去掉依赖线上站点的链接。
 // 用法：node scripts/build-fallback.mjs [截图目录，默认 deploy/fallback-shots] [输出目录，默认 dist/fallback]
 // 截图目录里需要：1-raffle.png 2-feedback.png 3-report.png（由本机演示环境截取）
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -26,11 +26,10 @@ const must = (from, to) => {
 // 顶栏：备用页没有抽奖页和排查台可回
 must(/<nav>[\s\S]*?<\/nav>/.exec(html)?.[0] ?? "<nav>", "<nav><a href=\"#shots\">运行截图</a></nav>");
 must("<title>抽奖平台 · 项目说明</title>", "<title>抽奖平台 + 排查 Agent · 项目说明</title>");
-// 停机提示和截图放在目录之前
+// 截图放在目录之前
 must(
   '<main>\n  <div class="toc">',
   `<main>
-  <div class="note"><b>在线演示环境当前未开启</b>（单台云服务器按需开机，节省费用）。下面是真实运行截图和项目说明；需要在线演示可以联系我开机。</div>
   <section id="shots">
     <h2>运行截图</h2>
 ${SHOTS.map(([f, cap]) => `    <figure${f.startsWith("3-") ? ' class="narrow"' : ""}><img src="${f}" alt="${cap}" loading="lazy"><figcaption>${cap}</figcaption></figure>`).join("\n")}
