@@ -47,7 +47,7 @@ export function OpsPage() {
       setStats(s);
       setOrders(o);
     } catch (x) {
-      setErr(x instanceof ApiError && x.status === 404 ? "没有配置真实底座（AGENT_ADAPTER_URL），运营统计只在接大营销时可用" : x instanceof Error ? x.message : String(x));
+      setErr(x instanceof ApiError && x.status === 404 ? "没有配置真实底座（AGENT_ADAPTER_URL），运营统计只在接真实底座时可用" : x instanceof Error ? x.message : String(x));
     } finally {
       setBusy(false);
     }

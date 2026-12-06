@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react";
-import { ApiError, api, type BaseStatus, type EvalLatest, type Injected, type Me, type RunSummary, type Scenario } from "./api";
+import {
+  ApiError,
+  api,
+  type BaseStatus,
+  type EvalLatest,
+  type Injected,
+  type Me,
+  type RunSummary,
+  type Scenario,
+} from "./api";
 import { OpsPage } from "./Ops";
 import { RunPanel } from "./RunPanel";
 
@@ -7,7 +16,12 @@ import { RunPanel } from "./RunPanel";
 
 type Tab = "demo" | "ops" | "eval" | "history";
 
-const TAB_LABEL: Record<Tab, string> = { demo: "排查演示", ops: "运营统计", history: "历史", eval: "评测结果" };
+const TAB_LABEL: Record<Tab, string> = {
+  demo: "排查演示",
+  ops: "运营统计",
+  history: "历史",
+  eval: "评测结果",
+};
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
@@ -21,7 +35,11 @@ export function App() {
   }, []);
 
   if (!me) return null;
-  if (me.required && !me.authenticated) return <Login onDone={() => void api.me().then(setMe)} />;
+  if (me.required && !me.authenticated)
+    return <Login onDone={() => void api.me().then(setMe)} />;
+  // 普通邀请码只能用底座抽奖页：排查过程、证据、审批是客服 / 运营的权限
+  if (me.role === "user")
+    return <StaffGate me={me} onDone={() => void api.me().then(setMe)} />;
 
   return (
     <div className="app">
@@ -32,53 +50,162 @@ export function App() {
         </div>
         <nav>
           {(["demo", "ops", "history", "eval"] as Tab[]).map((t) => (
-            <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
+            <button
+              key={t}
+              className={tab === t ? "active" : ""}
+              onClick={() => setTab(t)}
+            >
               {TAB_LABEL[t]}
             </button>
           ))}
         </nav>
+        <span className="showcase">
+          {me.showcase?.raffle && (
+            <a href={me.showcase.raffle} target="_blank" rel="noopener">
+              底座抽奖页
+            </a>
+          )}
+          {me.showcase?.erp && (
+            <a href={me.showcase.erp} target="_blank" rel="noopener">
+              运营后台
+            </a>
+          )}
+          {me.showcase?.grafana && (
+            <a href={me.showcase.grafana} target="_blank" rel="noopener">
+              底座监控
+            </a>
+          )}
+          {me.showcase?.raffle && (
+            <a href={`${me.showcase.raffle}/about.html`} target="_blank" rel="noopener" title="业务流程、压测报告、Agent 怎么排查">
+              项目说明
+            </a>
+          )}
+        </span>
         <span className="model">模型 {me.model}</span>
       </header>
-      <main>{tab === "demo" ? <Demo /> : tab === "ops" ? <OpsPage /> : tab === "eval" ? <EvalPage /> : <History />}</main>
+      <main>
+        {tab === "demo" ? (
+          <Demo />
+        ) : tab === "ops" ? (
+          <OpsPage />
+        ) : tab === "eval" ? (
+          <EvalPage />
+        ) : (
+          <History />
+        )}
+      </main>
     </div>
   );
 }
 
-function Login({ onDone }: { onDone: () => void }) {
-  const [code, setCode] = useState("");
-  const [err, setErr] = useState("");
+function StaffGate({ me, onDone }: { me: Me; onDone: () => void }) {
   return (
     <div className="login">
-      <form
-        className="card"
-        onSubmit={(e) => {
-          e.preventDefault();
-          api
-            .login(code)
-            .then(onDone)
-            .catch((x: unknown) => setErr(x instanceof Error ? x.message : String(x)));
-        }}
-      >
-        <h2>MarketPilot</h2>
-        <p className="muted">演示环境需要邀请码</p>
-        <input autoFocus value={code} onChange={(e) => setCode(e.target.value)} placeholder="邀请码" />
-        <button className="primary" type="submit">
-          进入
-        </button>
-        {err && <p className="err">{err}</p>}
-      </form>
+      <div className="card">
+        <h2>Agent 排查台</h2>
+        <p>
+          这里是客服 / 运营用的排查台：能看到 Agent
+          的排查过程、引用的证据，并审批补发。你现在是普通用户权限。
+        </p>
+        {me.showcase?.raffle && (
+          <p>
+            <a className="primary-link" href={me.showcase.raffle}>
+              去底座抽奖页 →
+            </a>
+            <span className="muted">
+              （抽奖、对结果有疑问就提交反馈，客服核查后答复你）
+            </span>
+          </p>
+        )}
+        {me.showcase?.raffle && (
+          <p>
+            <a href={`${me.showcase.raffle}/about.html`}>项目说明</a>
+            <span className="muted">（业务流程、压测报告、Agent 怎么排查）</span>
+          </p>
+        )}
+        <Login
+          onDone={onDone}
+          embedded
+          title="员工登录"
+          hint="输入员工码进入排查台"
+          placeholder="员工码"
+        />
+      </div>
     </div>
   );
+}
+
+function Login({
+  onDone,
+  embedded,
+  title = "MarketPilot",
+  hint = "演示环境需要邀请码",
+  placeholder = "邀请码",
+}: {
+  onDone: () => void;
+  embedded?: boolean;
+  title?: string;
+  hint?: string;
+  placeholder?: string;
+}) {
+  const [code, setCode] = useState("");
+  const [err, setErr] = useState("");
+  const form = (
+    <form
+      className={embedded ? "" : "card"}
+      onSubmit={(e) => {
+        e.preventDefault();
+        api
+          .login(code)
+          .then(onDone)
+          .catch((x: unknown) =>
+            setErr(x instanceof Error ? x.message : String(x)),
+          );
+      }}
+    >
+      {embedded ? <h3>{title}</h3> : <h2>{title}</h2>}
+      <p className="muted">{hint}</p>
+      <input
+        autoFocus
+        value={code}
+        onChange={(e) => setCode(e.target.value)}
+        placeholder={placeholder}
+      />
+      <button className="primary" type="submit">
+        进入
+      </button>
+      {err && <p className="err">{err}</p>}
+    </form>
+  );
+  return embedded ? form : <div className="login">{form}</div>;
+}
+
+// 底座抽奖页（raffle 子站点）的「让 Agent 排查」链接：?ticket=…&user=…&activity=…，直接作为真实底座的工单
+function ticketFromRaffle(): Injected | null {
+  const q = new URLSearchParams(window.location.search);
+  const ticketText = q.get("ticket")?.slice(0, 2000);
+  if (!ticketText) return null;
+  return {
+    base: "big-market",
+    scenario: "RAFFLE",
+    title: "来自抽奖页",
+    seed: 0,
+    targetUserId: q.get("user") ?? "?",
+    activityId: q.get("activity") ?? "?",
+    ticketText,
+    reportedAt: new Date().toISOString(),
+    expected: null,
+  };
 }
 
 function Demo() {
-  const [base, setBase] = useState<"fake" | "real">("fake");
+  const [fromRaffle] = useState(ticketFromRaffle);
   const [baseStatus, setBaseStatus] = useState<BaseStatus | null>(null);
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [scenario, setScenario] = useState("F1");
   const [distractor, setDistractor] = useState(false);
-  const [injected, setInjected] = useState<Injected | null>(null);
-  const [ticket, setTicket] = useState("");
+  const [injected, setInjected] = useState<Injected | null>(fromRaffle);
+  const [ticket, setTicket] = useState(fromRaffle?.ticketText ?? "");
   const [runId, setRunId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -92,8 +219,17 @@ function Demo() {
       .catch(() => setBaseStatus({ configured: false }));
   }, []);
 
-  const realReady = !!baseStatus?.configured && !!baseStatus.health?.injectEnabled;
-  const shown = base === "real" ? (baseStatus?.scenarios ?? []) : scenarios;
+  // 配了大营销就只用大营销；仿真底座只留给评测、CI 和没有底座的本地开发，演示页不让选（免得面试官分不清"仿真"和"真实"）
+  const base: "fake" | "real" | null =
+    baseStatus === null ? null : baseStatus.configured ? "real" : "fake";
+  const realReady =
+    !!baseStatus?.configured && !!baseStatus.health?.injectEnabled;
+  const shown =
+    base === "real"
+      ? (baseStatus?.scenarios ?? [])
+      : base === "fake"
+        ? scenarios
+        : [];
 
   const guard = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -101,7 +237,9 @@ function Demo() {
     try {
       await fn();
     } catch (x) {
-      setErr(x instanceof ApiError || x instanceof Error ? x.message : String(x));
+      setErr(
+        x instanceof ApiError || x instanceof Error ? x.message : String(x),
+      );
     } finally {
       setBusy(false);
     }
@@ -112,31 +250,30 @@ function Demo() {
       <section className="card setup">
         <h3>① 注入一个故障</h3>
         <div className="base-switch">
-          <button className={base === "fake" ? "active" : ""} onClick={() => setBase("fake")}>
-            仿真底座
-          </button>
-          <button
-            className={base === "real" ? "active" : ""}
-            disabled={!baseStatus?.configured}
-            title={baseStatus?.configured ? "" : "没有配置真实底座（AGENT_ADAPTER_URL）"}
-            onClick={() => {
-              setBase("real");
-              if (!(baseStatus?.scenarios ?? []).some((s) => s.id === scenario)) setScenario("F1");
-            }}
-          >
-            真实底座（大营销）
-          </button>
-          {base === "real" && baseStatus?.health && (
+          {base === "real" && (
             <span className="muted">
-              MySQL {baseStatus.health.baseMysql ? "✓" : "✗"} · Redis {baseStatus.health.redis ? "✓" : "✗"} · ES {baseStatus.health.es ? "✓" : "✗"} · 发奖消费者 {baseStatus.health.sendAwardConsumers}
-              {baseStatus.health.decisionLog?.enabled && ` · 日志决策 ${baseStatus.health.decisionLog.indexed} 条`}
+              底座 · MySQL {baseStatus?.health?.baseMysql ? "✓" : "✗"} · Redis{" "}
+              {baseStatus?.health?.redis ? "✓" : "✗"} · ES{" "}
+              {baseStatus?.health?.es ? "✓" : "✗"} · 发奖消费者{" "}
+              {baseStatus?.health?.sendAwardConsumers ?? "-"}
+              {baseStatus?.health?.decisionLog?.enabled &&
+                ` · 日志决策 ${baseStatus.health.decisionLog.indexed} 条`}
             </span>
           )}
-          {base === "real" && baseStatus?.error && <span className="err">{baseStatus.error}</span>}
+          {base === "fake" && (
+            <span className="muted">
+              本地开发模式：没有配置真实底座（AGENT_ADAPTER_URL），用仿真数据
+            </span>
+          )}
+          {baseStatus?.error && <span className="err">{baseStatus.error}</span>}
         </div>
         <div className="scenarios">
           {shown.map((s) => (
-            <button key={s.id} className={`scenario ${scenario === s.id ? "active" : ""}`} onClick={() => setScenario(s.id)}>
+            <button
+              key={s.id}
+              className={`scenario ${scenario === s.id ? "active" : ""}`}
+              onClick={() => setScenario(s.id)}
+            >
               <b>{s.id}</b>
               <span>{s.title}</span>
             </button>
@@ -144,19 +281,28 @@ function Demo() {
         </div>
         {base === "fake" ? (
           <label className="check">
-            <input type="checkbox" checked={distractor} onChange={(e) => setDistractor(e.target.checked)} /> 干扰版（同时注入一个无关异常，看 Agent 会不会抓错重点）
+            <input
+              type="checkbox"
+              checked={distractor}
+              onChange={(e) => setDistractor(e.target.checked)}
+            />{" "}
+            干扰版（同时注入一个无关异常，看 Agent 会不会抓错重点）
           </label>
         ) : (
           <p className="muted">
-            在大营销上真实地充值、抽奖、制造故障（约 10 秒）。{baseStatus?.scenarios?.find((s) => s.id === scenario)?.how ?? ""}
+            在底座上真实地充值、抽奖、制造故障（约 10～30 秒）。
+            {baseStatus?.scenarios?.find((s) => s.id === scenario)?.how ?? ""}
           </p>
         )}
         <button
           className="primary"
-          disabled={busy || (base === "real" && !realReady)}
+          disabled={busy || base === null || (base === "real" && !realReady)}
           onClick={() =>
             void guard(async () => {
-              const r = base === "real" ? await api.injectReal(scenario) : await api.inject(scenario, distractor);
+              const r =
+                base === "real"
+                  ? await api.injectReal(scenario)
+                  : await api.inject(scenario, distractor);
               setInjected(r);
               setTicket(r.ticketText);
               setRunId(null);
@@ -164,7 +310,7 @@ function Demo() {
             })
           }
         >
-          {busy ? "注入中…" : base === "real" ? "在真实底座上注入" : "在仿真底座里注入"}
+          {busy ? "注入中…" : "注入"}
         </button>
 
         {injected && (
@@ -172,38 +318,63 @@ function Demo() {
             <div className="meta">
               {injected.datasetId ? (
                 <>
-                  数据集 <code>{injected.datasetId}</code> · 目标用户 <code>{injected.targetUserId}</code> · 200 个仿真用户 · 数据截至 {injected.dataAsOf?.slice(11, 16)}
+                  数据集 <code>{injected.datasetId}</code> · 目标用户{" "}
+                  <code>{injected.targetUserId}</code> · 200 个仿真用户 ·
+                  数据截至 {injected.dataAsOf?.slice(11, 16)}
                 </>
               ) : (
                 <>
-                  真实底座 · 活动 <code>{injected.activityId}</code> · 目标用户 <code>{injected.targetUserId}</code>
-                  {Array.isArray(injected.notes?.["stuckUsers"]) ? ` · 同批受影响 ${(injected.notes["stuckUsers"] as string[]).length} 人` : ""}
+                  {injected.scenario === "RAFFLE"
+                    ? "来自抽奖页"
+                    : "真实底座"}{" "}
+                  · 活动 <code>{injected.activityId}</code> · 目标用户{" "}
+                  <code>{injected.targetUserId}</code>
+                  {Array.isArray(injected.notes?.["stuckUsers"])
+                    ? ` · 同批受影响 ${(injected.notes["stuckUsers"] as string[]).length} 人`
+                    : ""}
                 </>
               )}
             </div>
             <h3>② 客服工单</h3>
-            <textarea value={ticket} onChange={(e) => setTicket(e.target.value)} rows={3} />
+            <textarea
+              value={ticket}
+              onChange={(e) => setTicket(e.target.value)}
+              rows={3}
+            />
             <div className="row">
               <button
                 className="primary"
                 disabled={busy || !ticket.trim()}
                 onClick={() =>
                   void guard(async () => {
-                    const r = await api.submit(ticket, injected.datasetId, injected.datasetId ? undefined : injected.reportedAt);
+                    const r = await api.submit(
+                      ticket,
+                      injected.datasetId,
+                      injected.datasetId ? undefined : injected.reportedAt,
+                    );
                     setRunId(r.runId);
                   })
                 }
               >
                 开始排查
               </button>
-              <button className="link" onClick={() => setShowAnswer((x) => !x)}>
-                {showAnswer ? "隐藏" : "显示"}标准答案
-              </button>
+              {injected.expected && (
+                <button
+                  className="link"
+                  onClick={() => setShowAnswer((x) => !x)}
+                >
+                  {showAnswer ? "隐藏" : "显示"}标准答案
+                </button>
+              )}
             </div>
-            {showAnswer && (
+            {showAnswer && injected.expected && (
               <div className="answer">
                 期望：<b>{injected.expected.verdict}</b>
-                {injected.expected.stage ? ` · ${injected.expected.stage}` : ""} · <code>{injected.expected.code}</code> · 关键证据 {injected.expected.keyEvidence.join(" / ")}
+                {injected.expected.stage
+                  ? ` · ${injected.expected.stage}`
+                  : ""}{" "}
+                · <code>{injected.expected.code}</code> · 关键证据{" "}
+                {injected.expected.keyEvidence.join(" / ")}
               </div>
             )}
           </>
@@ -217,11 +388,20 @@ function Demo() {
         <section className="card intro">
           <h3>它怎么排查</h3>
           <ol>
-            <li>隔离节点从工单里抽出用户和活动，后续节点再也不看工单原文（防提示注入）</li>
-            <li>并发查询抽奖链路 8 个阶段的记录，每次调用都走 8 步工具生命周期</li>
+            <li>
+              隔离节点从工单里抽出用户和活动，后续节点再也不看工单原文（防提示注入）
+            </li>
+            <li>
+              并发查询抽奖链路 8 个阶段的记录，每次调用都走 8 步工具生命周期
+            </li>
             <li>按链路不变量逐段定位第一个断点（纯代码，不调模型）</li>
-            <li>模型提出假设、选择取证点；代码把同时段聚合和断点前的变更关联成 L3 / L4 证据</li>
-            <li>报告必须引用证据库里的证据；引用、等级、数字由代码校验，置信度和处置建议由代码给</li>
+            <li>
+              模型提出假设、选择取证点；代码把同时段聚合和断点前的变更关联成 L3
+              / L4 证据
+            </li>
+            <li>
+              报告必须引用证据库里的证据；引用、等级、数字由代码校验，置信度和处置建议由代码给
+            </li>
           </ol>
         </section>
       )}
@@ -252,7 +432,7 @@ function History() {
         <thead>
           <tr>
             <th>时间</th>
-            <th>底座</th>
+            <th>来源</th>
             <th>工单</th>
             <th>状态</th>
             <th>结论</th>
@@ -262,7 +442,15 @@ function History() {
           {runs.map((r) => (
             <tr key={r.runId} className="clickable" onClick={() => setOpen(r)}>
               <td>{new Date(r.createdAt).toLocaleString()}</td>
-              <td>{r.datasetId ? "仿真" : "大营销"}</td>
+              <td>
+                {r.source === "feedback" ? (
+                  <b>用户反馈</b>
+                ) : r.datasetId ? (
+                  "仿真演练"
+                ) : (
+                  "故障演练"
+                )}
+              </td>
               <td>{r.ticket}</td>
               <td>{r.status}</td>
               <td>{r.verdict ?? "-"}</td>
@@ -281,7 +469,9 @@ function EvalPage() {
     api
       .evalLatest()
       .then(setData)
-      .catch((x: unknown) => setErr(x instanceof Error ? x.message : String(x)));
+      .catch((x: unknown) =>
+        setErr(x instanceof Error ? x.message : String(x)),
+      );
   }, []);
   if (err) return <p className="err">{err}</p>;
   if (!data) return null;
@@ -290,11 +480,16 @@ function EvalPage() {
     <div className="eval">
       <section className="card">
         <header className="card-head">
-          <h3>上线门禁 · {s.total} 次排查（F1–F8 × 普通 / 干扰版 × {s.n}）</h3>
-          <span className={`pill ${data.passed ? "completed" : "failed"}`}>{data.passed ? "通过" : "未通过"}</span>
+          <h3>
+            上线门禁 · {s.total} 次排查（F1–F8 × 普通 / 干扰版 × {s.n}）
+          </h3>
+          <span className={`pill ${data.passed ? "completed" : "failed"}`}>
+            {data.passed ? "通过" : "未通过"}
+          </span>
         </header>
         <div className="meta">
-          {new Date(data.created_at).toLocaleString()} · 模式 {data.mode} · 模型 {s.model}
+          {new Date(data.created_at).toLocaleString()} · 模式 {data.mode} · 模型{" "}
+          {s.model}
         </div>
         <div className="metrics">
           {s.metrics.map((m) => (

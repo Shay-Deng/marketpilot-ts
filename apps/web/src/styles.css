@@ -87,8 +87,21 @@ nav button.active {
   color: var(--accent);
   font-weight: 600;
 }
-.model {
+/* 底座自己的子站点链接（抽奖页 / 运营后台 / 监控），只在叠加真实底座时出现 */
+.showcase {
   margin-left: auto;
+  display: flex;
+  gap: 12px;
+  font-size: 13px;
+}
+.showcase a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.showcase a:hover {
+  text-decoration: underline;
+}
+.model {
   color: var(--muted);
   font-size: 12px;
 }
@@ -483,6 +496,20 @@ tr.clickable:hover {
 .login form {
   width: 320px;
 }
+/* 普通用户进排查台：权限提示 + 员工登录 */
+.login > .card:not(form) {
+  width: 440px;
+}
+.login > .card form {
+  width: auto;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line, #e5e7eb);
+}
+.primary-link {
+  font-weight: 600;
+  margin-right: 6px;
+}
 
 @media (max-width: 960px) {
   .demo,
@@ -493,9 +520,6 @@ tr.clickable:hover {
 
 /* ---------- 真实底座：底座切换、审批卡、运营统计 ---------- */
 .base-switch { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
-.base-switch button { padding: 4px 10px; border: 1px solid var(--line, #d0d7de); background: transparent; border-radius: 6px; cursor: pointer; }
-.base-switch button.active { background: var(--accent, #1f6feb); color: #fff; border-color: transparent; }
-.base-switch button:disabled { opacity: 0.5; cursor: not-allowed; }
 .approval { margin-top: 12px; padding: 12px; border: 1px solid var(--line, #d0d7de); border-radius: 8px; }
 .approval-head { display: flex; gap: 8px; align-items: center; }
 .approval .kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 6px 12px; margin: 8px 0; }
@@ -518,3 +542,22 @@ tr.clickable:hover {
 .approval .approver { flex: 1 1 100%; width: auto; }
 .approval .kv { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
 .approval code { word-break: break-all; }
+
+/* 用户原话：横跨排查过程和报告两栏 */
+.ticket-card {
+  grid-column: 1 / -1;
+}
+.ticket-quote {
+  margin: 8px 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--accent);
+  background: #f4f6fb;
+  font-size: 15px;
+  white-space: pre-wrap;
+}
+.ticket-reply {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #f1f8f3;
+}

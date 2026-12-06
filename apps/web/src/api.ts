@@ -4,6 +4,13 @@ import type { Evidence, RcaReport, RunEvent } from "@marketpilot/contracts";
 
 const BASE = "/api";
 
+// 幂等键用的随机串。crypto.randomUUID 只在安全上下文（HTTPS 或 localhost）里有，本机用 http://*.sslip.io 访问时没有；
+// getRandomValues 在普通 http 页面里也能用
+function randomId(): string {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
 export class ApiError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
@@ -27,6 +34,10 @@ export interface Me {
   required: boolean;
   authenticated: boolean;
   model: string;
+  // user：普通邀请码，只能用底座抽奖页；staff：客服 / 运营，能进排查台
+  role?: "user" | "staff" | null;
+  // 叠加真实底座时，底座自己的子站点
+  showcase?: { raffle?: string; erp?: string; grafana?: string };
 }
 
 export interface Scenario {
@@ -48,7 +59,8 @@ export interface Injected {
   activityId: string;
   ticketText: string;
   dataAsOf?: string;
-  expected: { verdict: string; stage: string | null; code: string; keyEvidence: string[] };
+  // 从底座抽奖页带过来的工单没有标准答案
+  expected: { verdict: string; stage: string | null; code: string; keyEvidence: string[] } | null;
 }
 
 export interface BaseStatus {
@@ -112,6 +124,8 @@ export interface RunSummary {
   ticket: string;
   verdict: string | null;
   datasetId: string | null;
+  // feedback：底座抽奖页的用户反馈；console：排查台里的演练
+  source?: "feedback" | "console";
 }
 
 export interface RunDetail {
@@ -120,6 +134,19 @@ export interface RunDetail {
   report: RcaReport | null;
   datasetId: string | null;
   traceId: string | null;
+}
+
+// 排查台看的工单原文：用户原话、针对的抽奖、回给用户的答复
+export interface TicketView {
+  source: "feedback" | "console";
+  createdAt: string;
+  userId: string | null;
+  activityId: string | null;
+  content: string;
+  drawAt: string | null;
+  drawAwardId?: string | null;
+  reportedAt: string | null;
+  userReply: { state: "PROCESSING" | "ANSWERED"; reply: string } | null;
 }
 
 export interface EvalLatest {
@@ -140,14 +167,14 @@ export interface EvalLatest {
 
 export const api = {
   me: () => req<Me>("/auth/me"),
-  login: (code: string) => req<{ ok: true }>("/auth/login", { method: "POST", body: JSON.stringify({ code }) }),
+  login: (code: string) => req<{ ok: true; role?: string }>("/auth/login", { method: "POST", body: JSON.stringify({ code }) }),
   scenarios: () => req<Scenario[]>("/demo/scenarios"),
   inject: (scenario: string, distractor: boolean) => req<Injected>("/demo/inject", { method: "POST", body: JSON.stringify({ scenario, distractor }) }),
   // datasetId 为空表示排查真实底座；reportedAt 决定排查时间窗
   submit: (ticketText: string, datasetId?: string, reportedAt?: string) =>
     req<{ runId: string; deduplicated: boolean; traceId: string | null }>("/runs", {
       method: "POST",
-      body: JSON.stringify({ agent: "rca", idempotencyKey: `web-${crypto.randomUUID()}`, input: { ticketText, ...(reportedAt ? { reportedAt } : {}) }, ...(datasetId ? { datasetId } : {}) }),
+      body: JSON.stringify({ agent: "rca", idempotencyKey: `web-${randomId()}`, input: { ticketText, ...(reportedAt ? { reportedAt } : {}) }, ...(datasetId ? { datasetId } : {}) }),
     }),
   baseStatus: () => req<BaseStatus>("/base/status"),
   injectReal: (scenario: string) => req<Injected>("/base/inject", { method: "POST", body: JSON.stringify({ scenario }) }),
@@ -162,6 +189,7 @@ export const api = {
   runs: () => req<RunSummary[]>("/runs"),
   run: (id: string) => req<RunDetail>(`/runs/${id}`),
   evidence: (id: string) => req<Evidence[]>(`/runs/${id}/evidence`),
+  ticket: (id: string) => req<TicketView>(`/runs/${id}/ticket`),
   cancel: (id: string) => req<{ ok: true }>(`/runs/${id}/cancel`, { method: "POST" }),
   evalLatest: () => req<EvalLatest>("/eval/latest"),
 };

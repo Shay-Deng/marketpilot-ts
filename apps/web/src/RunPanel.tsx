@@ -1,7 +1,7 @@
 import type { Evidence, RcaReport } from "@marketpilot/contracts";
 import { useEffect, useMemo, useState } from "react";
 import { ApprovalCard } from "./Approval";
-import { api, subscribeRun } from "./api";
+import { api, subscribeRun, type TicketView } from "./api";
 import { emptyRun, reduceRun, type RunView, type StepView } from "./run-state";
 
 // 一次排查的实时视图：左边是步骤和工具调用，右边是报告和证据
@@ -57,8 +57,18 @@ export function RunPanel({ runId, realBase = false }: { runId: string; realBase?
   }, [runId, evidenceCount, view.status]);
   const byId = useMemo(() => new Map(evidence.map((e) => [e.evidenceId, e])), [evidence]);
 
+  // 工单原文：排查结束后再取一次，拿到回给用户的最终答复
+  const [ticket, setTicket] = useState<TicketView | null>(null);
+  useEffect(() => {
+    void api
+      .ticket(runId)
+      .then(setTicket)
+      .catch(() => undefined);
+  }, [runId, view.status]);
+
   return (
     <div className="run">
+      {ticket && <TicketCard t={ticket} />}
       <section className="card timeline">
         <header className="card-head">
           <h3>排查过程</h3>
@@ -123,6 +133,47 @@ export function RunPanel({ runId, realBase = false }: { runId: string; realBase?
   );
 }
 
+const hms = (iso: string) => new Date(iso).toLocaleTimeString();
+
+// 用户原话：运营先看用户到底说了什么、问的是哪一次抽奖、最后回了他什么，再看排查过程
+function TicketCard({ t }: { t: TicketView }) {
+  const feedback = t.source === "feedback";
+  return (
+    <section className="card ticket-card">
+      <header className="card-head">
+        <h3>{feedback ? "用户原话" : "工单原文"}</h3>
+        <span className="muted">
+          {feedback ? "来自抽奖页的用户反馈" : "排查台提交的工单"} · {new Date(t.createdAt).toLocaleString()}
+          {t.userId && (
+            <>
+              {" "}
+              · 用户 <code>{t.userId}</code>
+            </>
+          )}
+          {t.activityId && (
+            <>
+              {" "}
+              · 活动 <code>{t.activityId}</code>
+            </>
+          )}
+        </span>
+      </header>
+      <blockquote className="ticket-quote">{t.content}</blockquote>
+      <div className="meta">
+        {t.drawAt
+          ? `针对 ${hms(t.drawAt)} 的那一次抽奖${t.drawAwardId ? `（页面显示抽中奖品 #${t.drawAwardId}）` : ""}：只看这一笔订单，结论只针对这一次`
+          : `没有指明哪一次抽奖：排查${t.reportedAt ? ` ${hms(t.reportedAt)} 之前` : "提交前"} 24 小时内的整条链路`}
+      </div>
+      {t.userReply && (
+        <div className="ticket-reply">
+          <span className="muted">{t.userReply.state === "PROCESSING" ? "用户现在看到：" : "回给用户的答复："}</span>
+          {t.userReply.reply}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function EvidenceChip({ id, byId, onOpen }: { id: string; byId: Map<string, Evidence>; onOpen: (e: Evidence) => void }) {
   const e = byId.get(id);
   return (
@@ -182,7 +233,7 @@ function Report({ report, byId, onOpen, runId, realBase }: { report: RcaReport; 
       )}
       {report.explanation && (
         <div className="root">
-          <div className="root-head">给用户的解释</div>
+          <div className="root-head">客服口径（内部原因，不直接发给用户）</div>
           <p>{report.explanation}</p>
         </div>
       )}
