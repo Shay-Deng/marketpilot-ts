@@ -4,6 +4,7 @@ import {
   type BreakResult,
   checkRuleTree,
   correlateChanges,
+  treeScope,
   isCorrelatedStageAnomaly,
   type Ontology,
 } from "@marketpilot/operators";
@@ -66,10 +67,13 @@ export function deriveFromCollected(
   br: BreakResult | null,
   collected: Record<string, unknown>,
   ontology: Ontology,
+  // 断点那笔订单在规则树上走过的节点：规则树错配只看这次经过的树
+  breakPath: string[] = [],
 ): DerivedEvidence[] {
   if (br?.kind !== "FAULT") return [];
   const f = br.finding;
   const out: DerivedEvidence[] = [];
+  const trees = treeScope(breakPath);
 
   // 同时段同断点聚合达到阈值 → L3
   if (tool === "getStageStats") {
@@ -91,7 +95,7 @@ export function deriveFromCollected(
   // 规则树静态检查发现缺陷 → L3
   if (tool === "getActivityConfig" && f.stage === "S4") {
     const cfg = payload as ActivityConfigResult;
-    const defects = checkRuleTree(cfg.ruleTree);
+    const defects = checkRuleTree(cfg.ruleTree, trees);
     if (defects.length > 0) {
       out.push({
         kind: "CONFIG_DEFECT",
@@ -110,7 +114,7 @@ export function deriveFromCollected(
   if (tool === "getOpsEvents" || tool === "getActivityConfig") {
     const events = (collected["getOpsEvents"] as { events: OpsEvent[] } | undefined)?.events ?? [];
     const changes = (collected["getActivityConfig"] as ActivityConfigResult | undefined)?.changes ?? [];
-    for (const c of correlateChanges(f.code, f.at, events, changes)) {
+    for (const c of correlateChanges(f.code, f.at, events, changes, trees)) {
       out.push({
         kind: "CHANGE",
         source: "operator:correlateChanges@v1",

@@ -196,7 +196,8 @@ export const LedgerEntry = z.object({
   orderId: Id,
   awardId: Id,
   at: IsoDateTime,
-  amount: z.number(),
+  // 入账金额；底座不逐笔记录金额时不给（例如大营销的随机积分只直接加到账户余额上），不能拿 0 冒充
+  amount: z.number().optional(),
 });
 export type LedgerEntry = z.infer<typeof LedgerEntry>;
 

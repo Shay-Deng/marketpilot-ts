@@ -31,8 +31,8 @@ export class MockModel implements ModelGateway {
     else if (req.purpose === "decide") raw = this.decide(req.state as DecideView);
     else if (req.purpose === "report") raw = this.report(req.state as ReportView);
     else throw new Error(`mock 模型不认识用途 ${req.purpose}`);
-    // 和真实网关一样，按函数 schema 校验
-    const args = req.fn.schema.parse(raw);
+    // 和真实网关一样，先整理再按函数 schema 校验
+    const args = req.fn.schema.parse(req.fn.normalize ? req.fn.normalize(raw) : raw);
     return { args, model: "mock", usage: { promptTokens: 0, completionTokens: 0 }, fallback: false };
   }
 

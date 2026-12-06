@@ -13,6 +13,8 @@ export interface ModelFunction<T = unknown> {
   name: string;
   description: string;
   schema: z.ZodType<T>;
+  // 可选：校验前整理模型原文（只做无损的清理，比如去掉和结论无关的空字段）；发给模型的 schema 不受影响
+  normalize?: (raw: unknown) => unknown;
 }
 
 export interface ModelRequest<T = unknown> {
@@ -200,12 +202,13 @@ export class OpenAiCompatibleGateway implements ModelGateway {
       const raw = (rawArgs ?? msg?.content ?? "").slice(0, 200);
       throw new ModelError("BAD_OUTPUT", `模型返回的参数不是合法 JSON：${err instanceof Error ? err.message : String(err)}；原文：${raw}`);
     }
-    let checked = req.fn.schema.safeParse(parsed);
+    const normalize = req.fn.normalize ?? ((x: unknown) => x);
+    let checked = req.fn.schema.safeParse(normalize(parsed));
     // 有的模型会把参数再包一层（{函数名: {...}} 或 {arguments: {...}}）：只有一个键且值是对象时拆开再试
     if (!checked.success && parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       const vals = Object.values(parsed as Record<string, unknown>);
       if (vals.length === 1 && vals[0] && typeof vals[0] === "object") {
-        const inner = req.fn.schema.safeParse(vals[0]);
+        const inner = req.fn.schema.safeParse(normalize(vals[0]));
         if (inner.success) checked = inner;
       }
     }

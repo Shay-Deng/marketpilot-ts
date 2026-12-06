@@ -85,6 +85,8 @@ describe("RCA 图 · Mock 模型", () => {
     const r = state.finalReport!;
     expect(r.verdict).toBe("NO_ISSUE");
     expect(r.explanation).toBeTruthy();
+    // 结果码给 gateway 选回给用户的答复模板（explanation 是客服口径，不直接发给用户）
+    expect(r.expectedCode).toBe("QUOTA_LOCK_FALLBACK");
     expect(r.confidence).toBe("medium");
   });
 
@@ -147,6 +149,22 @@ describe("RCA 图 · Mock 模型", () => {
     const { deps } = setup(stubPort(F1()), new MockModel());
     const state = await runRca(compileRcaGraph(deps), { runId: "run_test_2", input: { ticketText: "我的奖品没到账", reportedAt: DATA_AS_OF } });
     expect(state.finalReport!.verdict).toBe("INCONCLUSIVE");
+  });
+
+  it("用户指明了哪一次抽奖：时间窗只覆盖这次抽奖前后几分钟，不查整整 24 小时", async () => {
+    const windows: unknown[] = [];
+    const port = stubPort(F1(), { stats: F1_STATS, ops: F1_OPS });
+    const spy: MarketingReadPort = {
+      ...port,
+      getAwardTask: (q) => {
+        windows.push(q.window);
+        return port.getAwardTask(q);
+      },
+    };
+    const { deps } = setup(spy, new MockModel());
+    const drawAt = "2026-11-20T09:30:00.000Z";
+    await runRca(compileRcaGraph(deps), { runId: "run_test_draw", input: { ...input, drawAt } });
+    expect(windows[0]).toEqual({ from: "2026-11-20T09:28:00.000Z", to: "2026-11-20T09:32:00.000Z" });
   });
 
   it("模型给的参数里换了用户 id：被强制改回本次排查对象", async () => {

@@ -157,8 +157,12 @@ export function validateDraft(draft: SubmitReportArgs, all: Evidence[], br: Brea
   if (draft.verdict === "NO_ISSUE") {
     // ③ 预期结果：要命中本体里的预期结果并引用它；或者全链路无断点且没有未检查的阶段
     let explanation: string | null = null;
+    let expectedCode: string | undefined;
     if (br?.kind === "EXPECTED") {
-      if (citedKinds.has("EXPECTED_OUTCOME")) explanation = br.finding.explanation;
+      if (citedKinds.has("EXPECTED_OUTCOME")) {
+        explanation = br.finding.explanation;
+        expectedCode = br.finding.code;
+      }
       else issues.push("NO_ISSUE 必须引用预期结果证据（EXPECTED_OUTCOME）");
     } else if (br?.kind === "NONE" && br.uncheckedStages.length === 0) {
       explanation = NO_BREAK_EXPLANATION;
@@ -179,6 +183,7 @@ export function validateDraft(draft: SubmitReportArgs, all: Evidence[], br: Brea
       actions: NO_ISSUE_ACTIONS,
       unknowns,
       explanation,
+      ...(expectedCode ? { expectedCode } : {}),
     });
     return { report, retryableIssues: [] };
   }

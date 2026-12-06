@@ -79,6 +79,11 @@ export class BigMarketOps {
     return z.object({ restored: z.number() }).parse(await this.client.request("POST", "/agent/v1/inject/reset", {}));
   }
 
+  // 抽奖页新用户的体验积分：走底座自己的返利消息入账，每个用户只发一次
+  async welcomeCredit(userId: string): Promise<{ userId: string; amount: number }> {
+    return z.object({ userId: z.string(), amount: z.number() }).parse(await this.client.request("POST", "/agent/v1/demo/welcome-credit", { userId }));
+  }
+
   async health(): Promise<AdapterHealth> {
     return AdapterHealth.parse(await this.client.request("GET", "/agent/v1/health"));
   }

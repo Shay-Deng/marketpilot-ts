@@ -36,6 +36,22 @@ function countRecords(result: Record<string, unknown>): string {
   return parts.join("，");
 }
 
+// 库存类结果不是"记录条数"：awards 1 条的意思是查了 1 个奖品的库存，模型曾把它读成"库存记录只有 1 条、却中奖 5 次"。
+// 这两类直接写出关键数值，其余仍按条数
+function describe(method: string, result: Record<string, unknown>): string | null {
+  if (method === "getStockSnapshot") {
+    const awards = (result["awards"] ?? []) as { awardId: string; redisRemaining: number | null; dbRemaining: number; deductLogCount: number }[];
+    if (!awards.length) return "没有查到奖品库存";
+    return awards
+      .map((a) => `奖品 ${a.awardId} 的库存快照：Redis 剩余 ${a.redisRemaining ?? "（没有库存 key）"}，数据库剩余 ${a.dbRemaining}，全活动累计扣减流水 ${a.deductLogCount} 条`)
+      .join("；");
+  }
+  if (method === "getAssemblyStatus") {
+    return result["assembled"] ? `活动 ${String(result["activityId"])} 已装配（策略缓存和奖品库存都在 Redis 里）` : `活动 ${String(result["activityId"])} 未装配（Redis 里缺策略缓存或奖品库存）`;
+  }
+  return null;
+}
+
 // 记录的时间字段都要落在查询时间窗内，或者结果明确为空
 function outsideWindow(window: TimeWindow, result: Record<string, unknown>): string | null {
   for (const [k, v] of Object.entries(result)) {
@@ -67,9 +83,9 @@ export function createReadPortTools(port: MarketingReadPort): AnyTool[] {
       expect: (args: Record<string, unknown>, result: Record<string, unknown>) =>
         args["window"] && args["userId"] ? outsideWindow(args["window"] as TimeWindow, result) : null,
       summarize: (_args: unknown, result: Record<string, unknown>) =>
-        `${method}（${stageLabel}）：${countRecords(result) || "已返回"}，数据截至 ${String(result["dataAsOf"])}`,
+        `${method}（${stageLabel}）：${describe(method, result) ?? (countRecords(result) || "已返回")}，数据截至 ${String(result["dataAsOf"])}`,
       toEvidence: (_args: unknown, result: Record<string, unknown>) => [
-        { level: 1, stage: s.stage, summary: `${stageLabel}原始记录：${countRecords(result) || "见详情"}`, payload: result },
+        { level: 1, stage: s.stage, summary: `${stageLabel}原始记录：${describe(method, result) ?? (countRecords(result) || "见详情")}`, payload: result },
       ],
     };
   });

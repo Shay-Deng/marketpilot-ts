@@ -48,6 +48,28 @@ describe("模型网关", () => {
     expect(calls).toBe(2);
   });
 
+  it("函数带 normalize 时先整理模型原文再校验；发给模型的 schema 不变", async () => {
+    let sent: Record<string, unknown> = {};
+    const withNormalize = {
+      ...fn,
+      normalize: (raw: unknown) => {
+        const o = raw as Record<string, unknown>;
+        return { choice: String(o["choice"]).trim().toLowerCase() };
+      },
+    };
+    const gw = new OpenAiCompatibleGateway({
+      primary: ep("m"),
+      fetchImpl: async (_u, init) => {
+        sent = JSON.parse(String(init?.body));
+        return reply(toolCall('{"choice":" B "}'));
+      },
+    });
+    const r = await gw.call({ purpose: "t", messages: [], fn: withNormalize });
+    expect(r.args).toEqual({ choice: "b" });
+    const params = (sent["tools"] as { function: { parameters: { properties: Record<string, unknown> } } }[])[0]!.function.parameters;
+    expect(Object.keys(params.properties)).toEqual(["choice"]);
+  });
+
   it("主模型 5xx → 切备用模型", async () => {
     const gw = new OpenAiCompatibleGateway({
       primary: ep("m"),

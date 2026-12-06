@@ -63,4 +63,13 @@ export const REPORT_FN: ModelFunction<SubmitReportArgs> = {
   name: "submit_report",
   description: "提交排查报告",
   schema: SubmitReportArgs,
+  // 结论不是 ROOT_CAUSE_FOUND 时 rootCause 没有意义；模型常把它填成空壳（stage / code 为空串），
+  // 这时去掉再校验，不让一个无关字段把整份 NO_ISSUE / INCONCLUSIVE 报告作废。ROOT_CAUSE_FOUND 的 rootCause 原样校验
+  normalize: (raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+    const o = raw as Record<string, unknown>;
+    if (o["verdict"] === "ROOT_CAUSE_FOUND" || !("rootCause" in o)) return raw;
+    const { rootCause: _dropped, ...rest } = o;
+    return rest;
+  },
 };

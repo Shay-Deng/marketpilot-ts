@@ -40,8 +40,12 @@ export const RcaReport = z
     confidence: Confidence,
     actions: z.array(RcaAction),
     unknowns: z.array(z.string()),
-    // NO_ISSUE 时给客服的解释话术（代码里的固定模板，模型只能选）
+    // NO_ISSUE 时给客服的解释话术（代码里的固定模板，模型只能选）。只给客服 / 运营看，不能原样发给用户：
+    // 里面会说"奖品售罄""命中黑名单 / 风险名单"这类内部原因
     explanation: z.string().optional(),
+    // NO_ISSUE 且命中预期结果时的结果码（本体 expectedOutcomes[].code，例如 SOLD_OUT_FALLBACK）；
+    // 全链路无断点时不给。回给用户的答复由代码按它选模板
+    expectedCode: z.string().min(1).optional(),
   })
   .refine((r) => r.verdict !== "ROOT_CAUSE_FOUND" || r.rootCause !== undefined, {
     message: "ROOT_CAUSE_FOUND 必须给出 rootCause",

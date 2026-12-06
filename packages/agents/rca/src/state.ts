@@ -23,6 +23,8 @@ export interface RcaInput {
   userId?: string | undefined;
   activityId?: string | undefined;
   reportedAt?: string | undefined;
+  drawAt?: string | undefined;
+  drawAwardId?: string | undefined;
 }
 
 export interface Extracted {

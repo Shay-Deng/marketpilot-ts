@@ -32,6 +32,11 @@ export const SubmitRunRequest = z.object({
     activityId: Id.optional(),
     // 工单提交时间，排查时间窗按它往前推 24 小时；不传用当前时间（仿真数据集用它的 dataAsOf）
     reportedAt: IsoDateTime.optional(),
+    // 用户反馈针对的那一次抽奖的时间（抽奖页从抽奖记录点进来时带上）：
+    // 给了就只查这次抽奖前后几分钟，结论只针对这一次；不给就按 reportedAt 往前 24 小时排查
+    drawAt: IsoDateTime.optional(),
+    // 用户在页面上看到的这次抽奖的奖品：连抽时用来从相邻几笔里挑准是哪一笔
+    drawAwardId: Id.optional(),
   }),
   // 仿真底座的数据集 id（plan.md §3 #18），只在接仿真底座时使用
   datasetId: Id.optional(),

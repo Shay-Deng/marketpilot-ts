@@ -1,5 +1,5 @@
 import { type BaseCheckpointSaver, END, type LangGraphRunnableConfig, START, StateGraph } from "@langchain/langgraph";
-import { type Evidence, Id, type RunEventDraft, STAGE_NAMES } from "@marketpilot/contracts";
+import { type AwardRecord, type Evidence, Id, type RaffleOrder, type RunEventDraft, STAGE_NAMES } from "@marketpilot/contracts";
 import {
   type AnyTool,
   BreakerRegistry,
@@ -22,7 +22,7 @@ import {
   type ToolInvocationOutcome,
   type ToolRegistry,
 } from "@marketpilot/harness";
-import { buildTimeline, type ChainSnapshot, findFirstBreak, type Ontology } from "@marketpilot/operators";
+import { buildTimeline, type ChainSnapshot, findFirstBreak, narrowToOrder, type Ontology, pickDrawOrder } from "@marketpilot/operators";
 import { breakEvidence, type DerivedEvidence, deriveFromCollected } from "./derive.js";
 import { DECIDE_FN, EXTRACT_FN, REPORT_FN, SubmitReportArgs } from "./schemas.js";
 import { type EvidenceRef, type Extracted, RcaState, type RcaStateT, type RcaUpdate, type StateMessage } from "./state.js";
@@ -81,6 +81,8 @@ const BASELINE_USER_TOOLS = [
 ] as const;
 
 const DAY_MS = 24 * 3600 * 1000;
+// 指明了哪一次抽奖时，时间窗取这次抽奖前后各 2 分钟（下单、中奖、发奖任务都在几秒内写完）
+const DRAW_FOCUS_MS = 2 * 60 * 1000;
 
 // 调用失败但没有进入循环检测的错误码：恢复时不能把它们的键重放进 LoopDetector
 const PRE_LOOP_ERRORS = new Set(["INVALID_ARGS", "PERMISSION_DENIED", "PRECONDITION_FAILED", "BUDGET_EXCEEDED"]);
@@ -338,7 +340,11 @@ export function buildRcaGraph(deps: RcaDeps) {
     }
     const reportedAt = s.input.reportedAt ?? now().toISOString();
     const t = Date.parse(reportedAt);
-    const window = { from: new Date(t - DAY_MS).toISOString(), to: new Date(t + 60_000).toISOString() };
+    const drawAt = s.input.drawAt;
+    // 用户指明了是哪一次抽奖：只查这次抽奖前后几分钟，别把同一用户别的时段的问题算到这张工单上
+    const window = drawAt
+      ? { from: new Date(Date.parse(drawAt) - DRAW_FOCUS_MS).toISOString(), to: new Date(Date.parse(drawAt) + DRAW_FOCUS_MS).toISOString() }
+      : { from: new Date(t - DAY_MS).toISOString(), to: new Date(t + 60_000).toISOString() };
     const extracted: Extracted = { userId, activityId, window, claim };
     return {
       extracted,
@@ -347,6 +353,7 @@ export function buildRcaGraph(deps: RcaDeps) {
         "结论必须引用已有证据里的 evidenceId，等级照抄",
         "数字必须和证据原文一致",
         `排查对象：用户 ${userId}，活动 ${activityId}，时间窗 ${window.from} ~ ${window.to}`,
+        ...(drawAt ? [`用户反馈的是 ${drawAt} 左右的这一次抽奖；时间窗只覆盖这次抽奖，结论只针对它`] : []),
       ],
       steps: 1,
       modelRounds,
@@ -364,7 +371,17 @@ export function buildRcaGraph(deps: RcaDeps) {
     const payload: Record<string, unknown> = {};
     for (let i = 0; i < calls.length; i++) payload[calls[i]![0]] = await payloadOf(s.runId, results[i]!.outcome);
 
-    const tree = payload["getTreeDecision"] as { decisions: { candidateAwardId: string }[] } | null;
+    const fullTree = payload["getTreeDecision"] as { decisions: { orderId: string; candidateAwardId: string }[] } | null;
+    // 用户指明了哪一次抽奖：时间窗里可能有好几笔连抽，挑出那一笔，后面只看它
+    const focusOrder = s.input.drawAt
+      ? pickDrawOrder(
+          (payload["getRaffleOrder"] as { orders: RaffleOrder[] } | null)?.orders ?? [],
+          (payload["getAwardRecord"] as { records: AwardRecord[] } | null)?.records ?? [],
+          s.input.drawAt,
+          s.input.drawAwardId,
+        )
+      : null;
+    const tree = fullTree && focusOrder ? { decisions: fullTree.decisions.filter((d) => d.orderId === focusOrder) } : fullTree;
     let stock: unknown = null;
     const all = [...results];
     if (tree) {
@@ -379,7 +396,7 @@ export function buildRcaGraph(deps: RcaDeps) {
 
     const p = <T>(k: string) => payload[k] as T | null;
     const quota = p<ChainSnapshot["quota"]>("getAccountQuota");
-    const snapshot: ChainSnapshot = {
+    const fullSnapshot: ChainSnapshot = {
       userId: ex.userId,
       activityId: ex.activityId,
       dataAsOf: (quota as { dataAsOf?: string } | null)?.dataAsOf ?? s.input.reportedAt ?? now().toISOString(),
@@ -394,6 +411,7 @@ export function buildRcaGraph(deps: RcaDeps) {
       tasks: p<{ tasks: ChainSnapshot["tasks"] }>("getAwardTask")?.tasks ?? null,
       ledger: p<{ entries: ChainSnapshot["ledger"] }>("getRewardLedger")?.entries ?? null,
     };
+    const snapshot = focusOrder ? narrowToOrder(fullSnapshot, focusOrder) : fullSnapshot;
 
     const ids = all.flatMap((r) => (r.outcome.result.ok ? r.outcome.result.evidenceIds : []));
     const failed = all.filter((r) => !r.outcome.result.ok).map((r) => r.outcome.summary);
@@ -402,13 +420,18 @@ export function buildRcaGraph(deps: RcaDeps) {
       id: "gatherBaseline",
       text: all.map((r) => `- ${r.outcome.summary}`).join("\n"),
     };
+    const focusNote = focusOrder
+      ? [`用户指明的这次抽奖是订单 ${focusOrder}：断点和结论只针对这一笔，时间窗里的其他订单不算`]
+      : s.input.drawAt
+        ? ["用户指明的那次抽奖前后没有查到订单"]
+        : [];
     return {
       snapshot,
       evidence: await refsFor(s.runId, ids),
       callKeys: all.map((r) => r.key).filter((k): k is string => k !== null),
       budget: controls.budget.snapshot(),
       messages: message,
-      constraints: failed.length ? [`基础取证有 ${failed.length} 项失败，对应阶段记为未检查，不能当作正常`] : [],
+      constraints: [...focusNote, ...(failed.length ? [`基础取证有 ${failed.length} 项失败，对应阶段记为未检查，不能当作正常`] : [])],
       ...(terminal && !terminal.outcome.result.ok ? { stopReason: terminal.outcome.result.error.message } : {}),
       steps: 1,
     };
@@ -498,7 +521,9 @@ export function buildRcaGraph(deps: RcaDeps) {
       refs = await refsFor(s.runId, r.evidenceIds);
       const payload = await payloadOf(s.runId, outcome);
       collected = { [tool!.name]: payload };
-      const derived = deriveFromCollected(tool!.name, payload, s.breakResult, { ...s.collected, ...collected }, deps.ontology);
+      const brk = s.breakResult?.kind === "FAULT" ? s.breakResult.finding : null;
+      const breakPath = s.snapshot?.tree?.find((d) => brk && d.orderId === brk.orderId)?.path ?? [];
+      const derived = deriveFromCollected(tool!.name, payload, s.breakResult, { ...s.collected, ...collected }, deps.ontology, breakPath);
       refs = { ...refs, ...(await putDerived(s.runId, derived)) };
       const preview = JSON.stringify((r.data as { content?: unknown }).content ?? r.data);
       text = `${outcome.summary}\n${preview.length > 1500 ? `${preview.slice(0, 1500)}…（已截断）` : preview}`;
@@ -533,7 +558,17 @@ export function buildRcaGraph(deps: RcaDeps) {
     const view: ReportView = { breakResult: s.breakResult, evidence: Object.values(s.evidence), validationIssues: s.validationIssues };
     // 重写时说清怎么改：真实模型常把无关的旧事件（带数字）写进摘要，只指出问题它会原样再犯
     const feedback = s.validationIssues.length
-      ? `\n上一次的报告没有通过校验，请修正：\n${s.validationIssues.map((i) => `- ${i}`).join("\n")}\n改法：把含这些内容的说法整句删掉，不要换个写法再提；只依据上面列出的强证据写，不要引入它们之外的事件。`
+      ? `\n上一次的报告没有通过校验，请修正：\n${s.validationIssues.map((i) => `- ${i}`).join("\n")}\n改法：把含这些内容的说法整句删掉，不要换个写法再提；只依据上面列出的强证据写，不要引入它们之外的事件。${
+          // 数字对不上时，模型常把自己前面假设里的约数（例如"约 9800"）原样再写一遍；这次干脆不让写数字，数字留在证据里
+          s.validationIssues.some((i) => i.includes("根因摘要里的数字")) ? "\n这一次 rootCause.summary 里不要出现任何数字（包括约数、库存值、人数），只用文字说清原因。" : ""
+        }${
+          // 证据引用的摘要对不上（常见是把另一条证据的数字安到了这条上）：把证据库里的原文给它，照抄
+          [...new Set(s.validationIssues.flatMap((i) => [...i.matchAll(/证据 (\S+) 的摘要里的数字/g)].map((m) => m[1]!)))]
+            .map((id) => all.find((e) => e.evidenceId === id))
+            .filter((e) => e !== undefined)
+            .map((e) => `\n证据 ${e.evidenceId} 的原文摘要是「${e.summary}」，引用它时 summary 照抄这句，别的证据里的数字不要写到这条上。`)
+            .join("")
+        }`
       : "";
     try {
       const res = await deps.model.call({
