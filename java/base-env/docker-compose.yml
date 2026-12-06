@@ -70,6 +70,17 @@ services:
       timeout: 5s
       retries: 30
 
+  # 一次性任务：按底座文档建 ES 索引（canal-adapter 同步前必须有）
+  es-init:
+    image: curlimages/curl:8.11.1
+    entrypoint: ["sh", "/init.sh"]
+    volumes:
+      - ./es-init/init.sh:/init.sh:ro
+      - ${BIG_MARKET_HOME}/docs/dev-ops/curl:/curl:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
   canal-server:
     image: canal/canal-server:v1.1.7
     volumes:
@@ -85,8 +96,8 @@ services:
       - ${BIG_MARKET_HOME}/docs/dev-ops/canal-adapter/es7:/opt/canal-adapter/conf/es7:ro
       - ./canal-adapter/bootstrap.yml:/opt/canal-adapter/conf/bootstrap.yml:ro
     depends_on:
-      elasticsearch:
-        condition: service_healthy
+      es-init:
+        condition: service_completed_successfully
       canal-server:
         condition: service_started
 

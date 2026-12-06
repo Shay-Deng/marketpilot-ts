@@ -5,10 +5,23 @@
 # 底座自带的 canal 配置写死了主机名 mysql / canal-server / elasticsearch，所以在 base 网络上给这几个别名；
 # Redis 和 MarketPilot 自己的 redis 重名，底座的叫 base-redis，只在 base 网络上。
 # agent-adapter 同时在两个网络上：MarketPilot 通过它读底座，底座网络之外谁也碰不到底座。
+# 底座自己的三个子站点（抽奖页、运营后台、监控，见 deploy/showcase.caddy）走单独的 showcase 网络：
+#   上面只有 Caddy、底座应用、运营后台静态站、Prometheus、Grafana，Caddy 碰不到 MySQL / Redis / MQ / ES；
+#   Caddy 对底座应用也只按白名单转发接口，并且要先过邀请码登录（gateway /auth/check）。
+# 子站点地址由 .env 的 SHOWCASE_HOST 推出来：raffle.<主机>、erp.<主机>、grafana.<主机>
+
+# 容器标准输出日志封顶：2026-12-06 线上底座应用因返利消息无限重投，标准输出日志涨到 11G、把 40G 盘写满
+x-log: &log
+  logging:
+    driver: json-file
+    options:
+      max-size: "50m"
+      max-file: "3"
 
 x-base-net: &base-net
   networks:
     - base
+  <<: *log
 
 services:
   mysql:
@@ -35,14 +48,36 @@ services:
     restart: unless-stopped
     <<: *base-net
 
+  es-init:
+    extends: { file: java/base-env/docker-compose.yml, service: es-init }
+    <<: *base-net
+
+  # canal 两个镜像的启动脚本默认 -Xms2g -Xmx3g，8G 的服务器放不下；脚本把环境变量 JAVA_OPTS 拼在默认值后面，后出现的参数生效
   canal-server:
     extends: { file: java/base-env/docker-compose.yml, service: canal-server }
     restart: unless-stopped
+    environment:
+      JAVA_OPTS: ${CANAL_SERVER_JAVA_OPTS:--Xms256m -Xmx512m -Xmn128m}
+    mem_limit: 768m
     <<: *base-net
 
   canal-adapter:
     extends: { file: java/base-env/docker-compose.yml, service: canal-adapter }
     restart: unless-stopped
+    environment:
+      JAVA_OPTS: ${CANAL_ADAPTER_JAVA_OPTS:--Xms256m -Xmx512m}
+    mem_limit: 768m
+    # 看门狗：canal-server 以"客户端空闲"为由断开连接后，adapter 不会自己重连，只会每 0.5 秒报一次
+    # "Error sync and rollback"，ES 从此不再同步（2026-12-06 本机空闲约 4 小时后复现）。
+    # 最近 20 行里有 10 行以上是这个错误，就结束容器的前台 tail 让容器退出，由 restart 策略拉起；
+    # 重启后从 canal-server 记录的确认位点继续消费，断开期间的 binlog 会补同步。
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - '[ "$$(tail -n 20 /opt/canal-adapter/logs/adapter/adapter.log | grep -c "Error sync and rollback")" -lt 10 ] || { pkill -f "tail -f /opt/canal-adapter/logs"; exit 1; }'
+      interval: 60s
+      timeout: 10s
+      start_period: 120s
     <<: *base-net
 
   openai-account-stub:
@@ -59,6 +94,7 @@ services:
       additional_contexts:
         bigmarket: ${BIG_MARKET_HOME:?在 .env 里设置 BIG_MARKET_HOME 为底座仓库路径}/big-market-app/target
     image: marketpilot-base-app:latest
+    <<: *log
     restart: unless-stopped
     # 2C8G 单机上全套一起跑：给 JVM 一个容器内存上限，MaxRAMPercentage 才按它算堆，不按整机 8G 算
     mem_limit: 1280m
@@ -73,9 +109,11 @@ services:
       BASE_STUB_URL: http://openai-account-stub:8091
       # 本编排不跑 xxl-job：底座的定时补偿任务不执行，注册失败只打日志
       BASE_XXL_URL: http://127.0.0.1:9090/xxl-job-admin
-      BASE_JAVA_OPTS: -Duser.timezone=Asia/Shanghai -XX:MaxRAMPercentage=60
+      # 日志保留量用部署覆盖（见 java/base-env/base-app/logback-deploy.xml）：底座原配置最多占 15G，单机盘放不下
+      BASE_JAVA_OPTS: -Duser.timezone=Asia/Shanghai -XX:MaxRAMPercentage=60 -Dlogging.config=/app/logback-deploy.xml
     volumes:
       - baselogs:/app/data/log
+      - ./java/base-env/base-app/logback-deploy.xml:/app/logback-deploy.xml:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -s -o /dev/null http://127.0.0.1:8098/ || exit 1"]
       interval: 10s
@@ -91,7 +129,9 @@ services:
         condition: service_healthy
       elasticsearch:
         condition: service_healthy
-    <<: *base-net
+    networks:
+      - base
+      - showcase
 
   agent-adapter:
     build:
@@ -136,6 +176,76 @@ services:
       AGENT_ADAPTER_URL: http://agent-adapter:8099
       AGENT_ADAPTER_TOKEN: ${AGENT_ADAPTER_TOKEN}
       AGENT_TICKET_SECRET: ${AGENT_TICKET_SECRET}
+      # 登录 cookie 对子域名生效；演示页顶栏放底座子站点的链接
+      COOKIE_DOMAIN: ${SHOWCASE_HOST:?在 .env 里设置 SHOWCASE_HOST（主站主机名，例如 demo.example.com）}
+      RAFFLE_URL: ${SHOWCASE_SCHEME:-https}://raffle.${SHOWCASE_HOST}${SHOWCASE_PORT:-}
+      ERP_URL: ${SHOWCASE_SCHEME:-https}://erp.${SHOWCASE_HOST}${SHOWCASE_PORT:-}
+      GRAFANA_URL: ${SHOWCASE_SCHEME:-https}://grafana.${SHOWCASE_HOST}${SHOWCASE_PORT:-}
+
+  # 主站 Caddy 额外挂上底座子站点的配置和抽奖页
+  web:
+    environment:
+      MAIN_URL: ${SHOWCASE_SCHEME:-https}://${SHOWCASE_HOST}${SHOWCASE_PORT:-}
+      RAFFLE_ADDRESS: ${SHOWCASE_SCHEME:-https}://raffle.${SHOWCASE_HOST}
+      ERP_ADDRESS: ${SHOWCASE_SCHEME:-https}://erp.${SHOWCASE_HOST}
+      GRAFANA_ADDRESS: ${SHOWCASE_SCHEME:-https}://grafana.${SHOWCASE_HOST}
+    volumes:
+      - ./deploy/showcase.caddy:/etc/caddy/sites/showcase.caddy:ro
+      - ./deploy/raffle:/srv-raffle:ro
+    networks:
+      - default
+      - showcase
+
+  # 运营后台（big-market-erp）：源码在底座侧仓库，构建时只把写死的后端地址换成同源相对地址，见 deploy/erp/Dockerfile
+  erp:
+    build:
+      context: deploy/erp
+      additional_contexts:
+        erp: ${BIG_MARKET_ERP_HOME:?在 .env 里设置 BIG_MARKET_ERP_HOME 为运营后台仓库路径}
+    image: marketpilot-erp:latest
+    restart: unless-stopped
+    mem_limit: 64m
+    networks:
+      - showcase
+
+  # 底座监控：只采底座应用 actuator 暴露的指标，保留 3 天
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=3d"]
+    mem_limit: 256m
+    volumes:
+      - ./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - promdata:/prometheus
+    networks:
+      - showcase
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      GF_SERVER_ROOT_URL: ${SHOWCASE_SCHEME:-https}://grafana.${SHOWCASE_HOST}${SHOWCASE_PORT:-}
+      # 只读演示：匿名 Viewer，关掉登录表单；外面还有一层邀请码
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?在 .env 里设置 GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_DEFAULT_LANGUAGE: zh-Hans
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/big-market.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      # 只用 Prometheus 看板，关掉自带的探索类插件（省内存，也免得前端报插件加载错误）
+      GF_PLUGINS_DISABLE_PLUGINS: grafana-lokiexplore-app,grafana-pyroscope-app,grafana-exploretraces-app,grafana-metricsdrilldown-app
+    volumes:
+      - ./deploy/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - showcase
 
   worker:
     environment:
@@ -146,7 +256,10 @@ services:
 
 networks:
   base:
+  showcase:
 
 volumes:
   mysqldata:
+  promdata:
+  grafanadata:
   baselogs:
