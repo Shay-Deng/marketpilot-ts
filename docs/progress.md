@@ -1065,3 +1065,11 @@ S5 的"Redis 库存减少量 = 扣减流水条数"是按奖品对账的全局状
 - 用 `systemctl stop` / `start` 再走一遍关机、开机路径，都正常（日志在 `journalctl -u marketpilot-dns`）。
 - 切回后：`/healthz/deep` 7 项全部 ok，GitHub 上手动触发巡检通过（抽奖接口 code=0000）。
 - 已知限制：Pages 证书要续期时，域名得指向 GitHub 才能续上。如果服务器一直开着超过证书有效期，下次停机切过去时，备用页可能要等 GitHub 重新签证书（几分钟到一小时）。到时候在仓库 Settings → Pages 里把自定义域名删掉再加回去，就能立刻触发签发。
+
+## 简历专用员工码（2026-12-07）
+
+- 用户决定：简历上写 `https://marketpilotai.top`，并附一个员工码，面试官不用来要码就能看到排查台（Agent 过程、证据、补发审批）。普通码看不到这些。
+- 服务器 `.env` 的 STAFF_CODES 里加了一个 `mp-cv-` 开头的码，随机生成，只存在服务器上（改之前的备份是 `.env.bak-before-cv`）。gateway 已重建。验证：用它登录返回 200，员工接口 200，能进运营后台；错误的码返回 401；原来的员工码不受影响。
+- 被公开后风险有上限：模型费用每天最多 1 美元，每分钟最多 30 次请求，故障注入会自动还原，补发要审批并且走幂等网关。泄露或被刷时只作废这一个码。
+- 查看：`ssh marketpilot "grep ^STAFF_CODES= /opt/marketpilot/.env | cut -d= -f2 | tr ',' '\n' | grep mp-cv-"`
+- 顺带发现：做 DNS 切换实测后，服务器自己的上游 DNS 缓存里还留着 Pages 的地址（最多 10 分钟）。不影响外部访问；`mp-dns.py` 的就绪检查用 `--resolve` 直连本机，也不受影响。
