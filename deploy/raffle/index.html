@@ -375,6 +375,7 @@ async function useUser(u) {
   if (!validUser(u)) { say("用户 ID 只能是 3-32 位字母、数字、下划线", "err"); return; }
   state.userId = u; localStorage.setItem("bm_user", u); $("uid").value = u; say("");
   $("log").innerHTML = `<div class="empty">还没有抽奖记录</div>`;
+  restoreDraws();
   $("wheelResult").textContent = ""; $("luckyResult").textContent = "";
   await Promise.all([refreshAccount(), refreshAwards(), refreshFeedback().catch(() => {})]);
   // 新用户（没有积分也没有抽奖次数）先发一笔体验积分，进来就能兑换次数、抽奖
@@ -440,19 +441,37 @@ document.addEventListener("click", (e) => {
   if (kind) guard(() => doDraw(kind));
 });
 
+// 抽奖记录按用户存在本机（和反馈编号一样），刷新或离开页面再回来还在；底座没有给用户端开放"查询我的抽奖记录"接口
+const DRAW_KEEP = 20;
+const drawKey = () => "bm_draws_" + state.userId;
+const savedDraws = () => { try { return JSON.parse(localStorage.getItem(drawKey()) || "[]"); } catch { return []; } };
+
 function logDraw(r) {
-  const t = new Date();
+  const d = { at: Date.now(), awardId: r.awardId, awardTitle: r.awardTitle };
+  localStorage.setItem(drawKey(), JSON.stringify([d, ...savedDraws()].slice(0, DRAW_KEEP)));
+  renderDraw(d);
+}
+
+function restoreDraws() {
+  // 存的是新的在前；逐条插到最上面，所以倒着放
+  for (const d of savedDraws().slice().reverse()) renderDraw(d);
+}
+
+function renderDraw(d) {
+  const t = new Date(d.at);
   const hhmm = t.toTimeString().slice(0, 5);
+  const today = t.toDateString() === new Date().toDateString();
+  const when = today ? `今天 ${hhmm}` : `${t.getMonth() + 1}月${t.getDate()}日 ${hhmm}`;
   const log = $("log");
   log.querySelector(".empty")?.remove();
   const div = document.createElement("div");
-  div.innerHTML = `${t.toLocaleTimeString()} · 抽中 #${r.awardId}「${esc(r.awardTitle)}」 · <a href="#">对结果有疑问？</a>`;
+  div.innerHTML = `${today ? t.toLocaleTimeString() : t.toLocaleString()} · 抽中 #${d.awardId}「${esc(d.awardTitle)}」 · <a href="#">对结果有疑问？</a>`;
   div.querySelector("a").onclick = (e) => {
     e.preventDefault();
     // 记下是哪一次抽奖：提交时换算成"多少秒之前"，客服只查这一次
     state.fbDrawAt = t.getTime();
-    state.fbDrawAwardId = String(r.awardId);
-    $("fbText").value = `今天 ${hhmm} 抽奖抽到了「${r.awardTitle}」，感觉结果不对，请帮忙查一下。`;
+    state.fbDrawAwardId = String(d.awardId);
+    $("fbText").value = `${when} 抽奖抽到了「${d.awardTitle}」，感觉结果不对，请帮忙查一下。`;
     $("fbCard").scrollIntoView({ behavior: "smooth", block: "center" });
     $("fbText").focus();
   };
