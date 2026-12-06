@@ -9,13 +9,23 @@ export interface RuleTreeDefect {
   message: string;
 }
 
+// 节点 id 带树前缀（真实底座把几棵树合成一张图：tree_lock_3.rule_lock）时，取出路径经过的树；不带前缀返回空，表示不限定
+export function treeScope(path: string[]): string[] {
+  return [...new Set(path.filter((n) => n.includes(".")).map((n) => n.slice(0, n.indexOf("."))))];
+}
+
+const inScope = (nodeId: string | undefined, scope: string[]) =>
+  scope.length === 0 || (nodeId !== undefined && scope.some((t) => nodeId.startsWith(`${t}.`)));
+
 // 规则树静态检查（等同配置校验 V4：库存扣减成功不能连到兜底；次数锁放行后也不能直接连到兜底）
-export function checkRuleTree(tree: ActivityConfigResult["ruleTree"]): RuleTreeDefect[] {
+// scope：只检查这几棵树（用户这次抽奖经过的树），别的树上的缺陷和这次断点无关
+export function checkRuleTree(tree: ActivityConfigResult["ruleTree"], scope: string[] = []): RuleTreeDefect[] {
   const nodes = new Map(tree.nodes.map((n) => [n.id, n.type]));
   if (!nodes.has(tree.root)) return [{ code: "MISSING_ROOT", message: `根节点 ${tree.root} 不存在` }];
 
   const defects: RuleTreeDefect[] = [];
   for (const e of tree.edges) {
+    if (!inScope(e.from, scope)) continue;
     const fromType = nodes.get(e.from);
     const toType = nodes.get(e.to);
     if (!fromType || !toType) {
@@ -73,13 +83,24 @@ const RUNTIME_FAULTS = new Set(["AWARD_TASK_STUCK", "STOCK_MISMATCH", "STOCK_SLO
 
 // 变更关联（L4）：时间早于断点、类型与故障码相关的运维事件或配置变更；
 // 运行时故障限定回看窗口，配置类故障不限（错配可能是很久以前改的）；都只保留离断点最近的 MAX_CHANGES 条
+// treeIds：规则树错配时只关联提到这几棵树的变更（treeScope 算出）；为空不限定
 export function correlateChanges(
   faultCode: string,
   breakAt: string,
   events: OpsEvent[],
   configChanges: ActivityConfigResult["changes"],
+  treeIds: string[] = [],
 ): CorrelatedChange[] {
-  const all = correlateAll(faultCode, breakAt, events, configChanges);
+  const mentions = (text: string) => treeIds.length === 0 || treeIds.some((t) => new RegExp(`(^|[^A-Za-z0-9_])${t}([^A-Za-z0-9_]|$)`).test(text));
+  const all =
+    faultCode === "TREE_MISWIRED"
+      ? correlateAll(
+          faultCode,
+          breakAt,
+          events.filter((e) => mentions(`${e.target} ${e.detail}`)),
+          configChanges.filter((c) => mentions(c.summary)),
+        )
+      : correlateAll(faultCode, breakAt, events, configChanges);
   const since = RUNTIME_FAULTS.has(faultCode) ? new Date(Date.parse(breakAt) - RUNTIME_LOOKBACK_MIN * 60_000).toISOString() : "";
   return all
     .filter((c) => c.at >= since)

@@ -36,6 +36,17 @@ describe("时间线拼接", () => {
     expect(buildTimeline(s).filter((e) => e.stage === "S8")).toHaveLength(1);
   });
 
+  it("入账记录带金额时写出金额；底座不逐笔记金额时不编一个 0", () => {
+    const s = healthy();
+    const withAmount = buildTimeline(s).find((e) => e.stage === "S8")!;
+    expect(withAmount.summary).toMatch(/^入账 \d/);
+    s.ledger = s.ledger!.map(({ amount: _a, ...rest }) => rest);
+    const noAmount = buildTimeline(s).find((e) => e.stage === "S8")!;
+    expect(noAmount.summary).toContain("已到账");
+    expect(noAmount.summary).not.toContain("入账 0");
+    expect(noAmount.summary).not.toContain("undefined");
+  });
+
   it("空快照得到空时间线", () => {
     const s: ChainSnapshot = {
       userId: "u",

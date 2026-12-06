@@ -47,3 +47,35 @@ export const STAGE_PRIMARY_DATA: Record<StageId, keyof ChainSnapshot> = {
 export function ms(iso: string): number {
   return Date.parse(iso);
 }
+
+// ---------- 只看用户指明的那一次抽奖 ----------
+
+// 抽奖页带来的抽奖时间（有 1 秒左右的换算误差）和用户看到的奖品 → 时间窗里对应的那一笔订单
+// 奖品对得上的订单优先，再取离抽奖时间最近的；没有订单返回 null
+export function pickDrawOrder(orders: RaffleOrder[], records: AwardRecord[], drawAt: string, awardId?: string): string | null {
+  if (orders.length === 0) return null;
+  const t = Date.parse(drawAt);
+  const awardOf = new Map(records.map((r) => [r.orderId, r.awardId]));
+  const matched = awardId ? orders.filter((o) => awardOf.get(o.orderId) === awardId) : [];
+  const pool = matched.length > 0 ? matched : orders;
+  let best = pool[0]!;
+  for (const o of pool) if (Math.abs(Date.parse(o.at) - t) < Math.abs(Date.parse(best.at) - t)) best = o;
+  return best.orderId;
+}
+
+// 快照收窄到一笔订单：每个阶段只留这笔订单的记录；账户余额、库存、装配状态是全局的，保留
+// 没查到的阶段（null）保持 null，仍记为未检查
+export function narrowToOrder(s: ChainSnapshot, orderId: string): ChainSnapshot {
+  const only = <T extends { orderId: string | null }>(xs: T[] | null) => (xs === null ? null : xs.filter((x) => x.orderId === orderId));
+  return {
+    ...s,
+    quota: s.quota === null ? null : { ...s.quota, deductions: only(s.quota.deductions)! },
+    orders: only(s.orders),
+    chain: only(s.chain),
+    tree: only(s.tree),
+    awardRecords: only(s.awardRecords),
+    holds: only(s.holds),
+    tasks: only(s.tasks),
+    ledger: only(s.ledger),
+  };
+}

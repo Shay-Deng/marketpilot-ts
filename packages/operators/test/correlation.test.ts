@@ -1,6 +1,6 @@
 import type { ActivityConfigResult, OpsEvent, StageStatsResult } from "@marketpilot/contracts";
 import { describe, expect, it } from "vitest";
-import { checkRuleTree, correlateChanges, isCorrelatedStageAnomaly } from "../src/index.js";
+import { checkRuleTree, correlateChanges, isCorrelatedStageAnomaly, treeScope } from "../src/index.js";
 import { AT } from "./fixtures/scenarios.js";
 
 const goodTree: ActivityConfigResult["ruleTree"] = {
@@ -114,6 +114,43 @@ describe("变更关联 → L4（时间早于断点、类型和故障码相关）
   it("F4：配置变更（运维事件和配置变更记录都算）", () => {
     const changes = [{ changeId: "c1", at: AT("09:10:00"), summary: "改了规则树连线" }];
     expect(correlateChanges("TREE_MISWIRED", AT("10:00:03"), events, changes).map((c) => c.ref)).toEqual(["e4", "c1"]);
+  });
+
+  it("规则树错配只关联改过断点所在那棵树的变更：别的树、黑名单的变更不算", () => {
+    const tev = (eventId: string, target: string, detail: string): OpsEvent => ({ eventId, type: "CONFIG_CHANGE", at: AT("09:30:00"), target, detail });
+    const evs = [tev("x1", "rule_tree:tree_luck_award", "新增连线"), tev("x2", "rule_tree:tree_lock_3", "改了连线")];
+    const changes = [
+      { changeId: "c1", at: AT("09:10:00"), summary: "规则树 tree_luck_award 新增连线 rule_stock -[TAKE_OVER]-> rule_luck_award" },
+      { changeId: "c2", at: AT("09:20:00"), summary: "策略 100006 黑名单新增用户 u9" },
+      { changeId: "c3", at: AT("09:40:00"), summary: "规则树 tree_lock_3 修改连线" },
+    ];
+    const scope = treeScope(["tree_lock_3.rule_lock", "tree_lock_3.rule_luck_award"]);
+    expect(scope).toEqual(["tree_lock_3"]);
+    expect(correlateChanges("TREE_MISWIRED", AT("10:00:03"), evs, changes, scope).map((c) => c.ref)).toEqual(["x2", "c3"]);
+    // 一条相关变更都没有：不关联（种子数据里本来就错的配置，不是最近改坏的）
+    expect(correlateChanges("TREE_MISWIRED", AT("10:00:03"), evs.slice(0, 1), changes.slice(0, 2), scope)).toEqual([]);
+    // 节点 id 不带树前缀（只有一棵树）时不限定范围
+    expect(treeScope(["lock", "luck"])).toEqual([]);
+  });
+
+  it("规则树静态检查可以只看断点所在的树", () => {
+    const tree = {
+      root: "a.lock",
+      nodes: [
+        { id: "a.lock", type: "RULE_LOCK" as const },
+        { id: "a.stock", type: "RULE_STOCK" as const },
+        { id: "a.luck", type: "RULE_LUCK_AWARD" as const },
+        { id: "b.lock", type: "RULE_LOCK" as const },
+        { id: "b.luck", type: "RULE_LUCK_AWARD" as const },
+      ],
+      edges: [
+        { from: "a.lock", to: "a.stock", when: "ALLOW" as const },
+        { from: "b.lock", to: "b.luck", when: "ALLOW" as const },
+      ],
+    };
+    expect(checkRuleTree(tree).map((d) => d.from)).toEqual(["b.lock"]);
+    expect(checkRuleTree(tree, ["a"])).toEqual([]);
+    expect(checkRuleTree(tree, ["b"]).map((d) => d.code)).toEqual(["LOCK_PASS_TO_FALLBACK"]);
   });
 
   it("F5：活动开放但开放前没有装配事件", () => {

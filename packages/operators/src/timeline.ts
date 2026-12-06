@@ -86,7 +86,9 @@ export function buildTimeline(s: ChainSnapshot): TimelineEntry[] {
     }
   }
   for (const l of s.ledger ?? []) {
-    push({ stage: "S8", at: l.at, kind: "ledger_entry", refId: l.ledgerId, orderId: l.orderId, summary: `入账 ${l.amount}（奖品 ${l.awardId}）` });
+    // 底座没有逐笔金额时只说到账了，不写一个假的 0（模型会把「入账 0」当成异常）
+    const what = l.amount === undefined ? `已到账（奖品 ${l.awardId}，底座不逐笔记录金额）` : `入账 ${l.amount}（奖品 ${l.awardId}）`;
+    push({ stage: "S8", at: l.at, kind: "ledger_entry", refId: l.ledgerId, orderId: l.orderId, summary: what });
   }
 
   // 去重：同一阶段、同一类型、同一条记录只保留一次
