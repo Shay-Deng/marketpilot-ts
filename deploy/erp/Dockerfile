@@ -4,7 +4,9 @@
 # 唯一的构建期改动：源码把后端写死成 http://127.0.0.1:8098（访客浏览器里指向访客自己的电脑），
 # 这里换成同源的相对地址，由 Caddy 把 /api/v1/raffle/erp/* 转给底座应用（2026-12-06 用户同意的做法，见 docs/progress.md）
 
-FROM node:20-slim AS build
+# 构建阶段跑在构建机自己的平台上（产物是静态文件，和平台无关）：在本机构建 amd64 镜像时不用模拟执行，
+# 也不用在 2C8G 的服务器上跑前端构建（内存不够）
+FROM --platform=$BUILDPLATFORM node:20-slim AS build
 ENV CI=1
 RUN npm install -g pnpm@8.15.9 && npm cache clean --force
 WORKDIR /erp
