@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# 第 2 阶段每个里程碑都要跑的回归（plan-phase2.md §2）：保证新东西没有把 RCA、抽奖页弄坏
+# 用法：
+#   scripts/regress.sh quick          只跑本地检查：lint、typecheck、单测、Java 测试、RCA 评测门禁
+#   scripts/regress.sh full           quick + 本机生产编排上的验收（租约接管、真实底座 F1–F7、抽奖页）
+#   REBUILD=1 scripts/regress.sh full 先用当前代码重建本机生产编排，再验收
+# full 需要本机生产编排在跑（http://127-0-0-1.sslip.io:8080），环境文件默认 .env.prod-local（已被 git 忽略）
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+MODE="${1:-quick}"
+ENV_FILE="${MP_ENV_FILE:-.env.prod-local}"
+COMPOSE=(docker compose --env-file "$ENV_FILE" -f docker-compose.prod.yml -f docker-compose.base.yml)
+
+step() { echo; echo "━━ $*"; }
+
+step "lint / typecheck / 单测"
+pnpm lint
+pnpm typecheck
+pnpm test
+
+step "Java agent-adapter 测试"
+(cd java/agent-adapter && mvn -q test)
+
+step "RCA 评测门禁（Mock 模型，16 个用例）"
+pnpm eval:quick
+
+[ "$MODE" = "full" ] || { echo; echo "quick 回归全部通过"; exit 0; }
+
+# 员工码从环境文件里取第一个，不打印
+APP_ENV="$(grep '^APP_ENV_FILE=' "$ENV_FILE" | cut -d= -f2-)"
+STAFF="$(grep '^STAFF_CODES=' "${APP_ENV:-$ENV_FILE}" | cut -d= -f2- | cut -d, -f1)"
+[ -n "$STAFF" ] || { echo "❌ 环境文件里没有 STAFF_CODES"; exit 1; }
+SHOW_HOST="$(grep '^SHOWCASE_HOST=' "$ENV_FILE" | cut -d= -f2-)"
+SHOW_PORT="$(grep '^SHOWCASE_PORT=' "$ENV_FILE" | cut -d= -f2-)"
+# 登录 cookie 绑定在站点域名上（COOKIE_DOMAIN），必须用同一个域名访问，不能用 127.0.0.1
+BASE="${MP_BASE:-http://${SHOW_HOST}${SHOW_PORT}}"
+
+if [ "${REBUILD:-0}" = 1 ]; then
+  step "用当前代码重建本机生产编排"
+  # 逐个构建，避免同时构建把内存吃满
+  for s in gateway worker web agent-adapter; do "${COMPOSE[@]}" build "$s"; done
+  "${COMPOSE[@]}" up -d
+  until curl -sf "$BASE/healthz/ready" >/dev/null; do sleep 3; done
+fi
+
+step "生产验收：就绪、401、租约接管、SSE"
+scripts/accept-prod.sh "$BASE" "$STAFF"
+
+step "真实底座 F1–F7（真实模型）"
+node scripts/accept-real-base.mjs "$BASE/api" "$STAFF"
+
+step "抽奖页冒烟"
+node scripts/raffle-smoke.mjs "$BASE" "$STAFF"
+
+echo; echo "full 回归全部通过"

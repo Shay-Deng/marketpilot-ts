@@ -1,0 +1,64 @@
+// 抽奖页冒烟测试（plan-phase2.md §2 回归）：登录 → 领体验积分 → 兑换 → 抽奖 → 刷新后记录还在 →
+// 对这次抽奖提反馈 → 等到"已答复"。用本机 Chrome 无头跑，不打印邀请码。
+// 用法：node scripts/raffle-smoke.mjs <主站地址> <邀请码>
+//   例：node scripts/raffle-smoke.mjs http://127-0-0-1.sslip.io:8080 "$CODE"
+/* global document */
+import { chromium } from "playwright-core";
+
+const [mainArg, code] = process.argv.slice(2);
+if (!mainArg || !code) {
+  console.error("用法：node scripts/raffle-smoke.mjs <主站地址> <邀请码>");
+  process.exit(2);
+}
+const main = mainArg.replace(/\/+$/, "");
+// 抽奖页在 raffle. 子域名
+const u = new URL(main);
+const raffle = `${u.protocol}//raffle.${u.host}`;
+const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+
+const ok = (m) => console.log(`✅ ${m}`);
+const fail = (m) => { console.log(`❌ ${m}`); process.exitCode = 1; };
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: CHROME, headless: true });
+  const page = await (await browser.newContext()).newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  try {
+    await page.goto(main + "/");
+    await page.fill("input", code);
+    await page.click("button[type=submit]");
+    await page.waitForTimeout(1000);
+
+    await page.goto(raffle + "/");
+    // 新用户自动领体验积分
+    await page.waitForFunction(() => Number(document.querySelector("#credit").textContent) > 0, null, { timeout: 20000 });
+    ok("新用户领到体验积分");
+
+    // 兑换一次抽奖次数再抽
+    await page.click('#skus button[data-sku="9014"]');
+    await page.waitForFunction(() => !document.querySelector("#luckyBtn").disabled, null, { timeout: 20000 });
+    await page.click("#luckyBtn");
+    await page.waitForFunction(() => document.querySelectorAll(".log div:not(.empty)").length >= 1, null, { timeout: 20000 });
+    await page.waitForTimeout(1500);
+    const before = await page.$$eval(".log div:not(.empty)", (ds) => ds.map((d) => d.innerText));
+    ok(`抽奖成功：${before[0].split(" · ")[1] ?? before[0]}`);
+
+    await page.reload();
+    await page.waitForTimeout(2500);
+    const after = await page.$$eval(".log div:not(.empty)", (ds) => ds.map((d) => d.innerText));
+    if (JSON.stringify(before) === JSON.stringify(after)) ok("刷新后抽奖记录还在");
+    else fail("刷新后抽奖记录变了");
+
+    // 对这次抽奖提反馈，等答复
+    await page.click(".log div a");
+    await page.click("#fbBtn");
+    await page.waitForFunction(() => document.querySelector("#fbList").innerText.includes("已答复"), null, { timeout: 120000 });
+    ok("反馈收到答复");
+  } catch (e) {
+    fail(String(e).split("\n")[0]);
+  }
+  if (errors.length) fail(`页面报错：${errors.join(" | ")}`);
+  else ok("页面没有报错");
+  await browser.close();
+})();
