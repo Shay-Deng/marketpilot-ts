@@ -6,7 +6,7 @@
 # 任一项失败退出码 1；连续失败才算失败（中途重试一次），避免网络抖一下就报警
 set -euo pipefail
 
-SITE_URL="${SITE_URL:?需要 SITE_URL，例如 https://8-217-231-203.sslip.io}"
+SITE_URL="${SITE_URL:?需要 SITE_URL，例如 https://marketpilotai.top}"
 SITE_URL="${SITE_URL%/}"
 HOST="${SITE_URL#*://}"
 SCHEME="${SITE_URL%%://*}"

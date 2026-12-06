@@ -1020,7 +1020,21 @@ S5 的"Redis 库存减少量 = 扣减流水条数"是按奖品对账的全局状
 ## 静态备用页上线到 GitHub Pages（2026-12-06，已上线）
 
 - 用户同意建公开仓库：https://github.com/Shay-Deng/marketpilot-demo ，Pages 地址 https://shay-deng.github.io/marketpilot-demo/ 。
-- 仓库里只有备用页：index.html（说明页 + "在线演示未开启"提示）、3 张截图、README、.nojekyll，没有任何源码。发布前扫过，没有 IP、邮箱、邀请码，也没有课程品牌。
+- 仓库里只有备用页：index.html（截图 + 说明页；"在线演示未开启"提示按用户要求已去掉）、3 张截图、README、.nojekyll，没有任何源码。发布前扫过，没有 IP、邮箱、邀请码，也没有课程品牌。
 - `scripts/publish-fallback.sh`：重新生成并发布。每次是一个全新提交，强推覆盖，不留历史。提交作者用 GitHub noreply 邮箱。
 - 验证：Pages 返回 200，桌面和手机都能正常显示，3 张图都能加载，手机上不横向溢出。
-- 还没做：域名 marketpilotai.top 的切换（开机指向服务器、停机指向 Pages）。要做 DNS 解析，AccessKey 由你直接放到服务器上，不经过聊天。
+- 域名已切到服务器，见下一节。停机时把域名指向 Pages 还没做。
+
+## 域名 marketpilotai.top 上线（2026-12-06，已上线并验收）
+
+- 域名实名审核通过，状态 ACTIVE，DNS 由阿里云云解析托管（免费版）。
+- 在控制台加了 4 条 A 记录，都指向 8.217.231.203，TTL 10 分钟：`@`、`raffle`、`erp`、`grafana`。没加 `www`（Caddy 没配这个站点，加了会证书报错）。
+- 服务器 `.env`：`SITE_ADDRESS`、`SHOWCASE_HOST` 从 `8-217-231-203.sslip.io` 改成 `marketpilotai.top`。改之前的版本备份在 `.env.bak-sslip`。`up -d` 重建了 web（Caddy）、gateway、worker、grafana，Caddy 自动签了 4 张 Let's Encrypt 证书。旧的 sslip 地址不再提供服务。
+- GitHub 变量 `SITE_URL` 改成 `https://marketpilotai.top`。README 和巡检脚本里的示例地址同步改了。
+- 验收（公网 https://marketpilotai.top）：
+  - `/healthz/deep` 7 项全部 ok。
+  - accept-prod.sh 全部通过（SIGTERM 后被接手，fence 1→5；工具不重复执行；SSE 41 条连续）。
+  - 无头浏览器：普通用户登录 → 抽奖 → 反馈 → 收到答复；员工看到反馈、证据和报告，能进运营后台。登录 cookie 在子域名间共享正常。
+  - 子域名没登录时 302 跳回主站。
+  - GitHub 上手动触发 uptime workflow 通过。
+- 注意：公网 IP 不是 EIP，节省停机后再开机 IP 会变，要去控制台改这 4 条 A 记录，否则域名指不到服务器。如果要自动更新（开机 DDNS）或停机时把域名切到 GitHub Pages 备用页，需要一个只有 DNS 权限的 RAM AccessKey，由你直接放到服务器上。
