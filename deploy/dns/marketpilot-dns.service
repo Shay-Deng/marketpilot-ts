@@ -5,12 +5,12 @@
 Description=MarketPilot 域名切换（开机指回本机，关机切备用页）
 Wants=network-online.target
 After=network-online.target docker.service
-ConditionPathExists=/etc/marketpilot/dns.env
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-EnvironmentFile=/etc/marketpilot/dns.env
+# 凭证默认走实例 RAM 角色；要覆盖域名、子域名或改用 AccessKey 时才需要这个文件
+EnvironmentFile=-/etc/marketpilot/dns.env
 # 前面的 "-"：开机时站点迟迟不就绪也算启动成功，否则关机时不会跑 ExecStop
 ExecStart=-/usr/bin/python3 /opt/marketpilot/deploy/dns/mp-dns.py up --wait 600
 ExecStop=/usr/bin/python3 /opt/marketpilot/deploy/dns/mp-dns.py down

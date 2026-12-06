@@ -3,9 +3,9 @@
 Description=MarketPilot 域名解析同步
 # 关机时先停它、再停主服务（停止顺序和 After 相反），避免关机时它又把解析指回来
 After=network-online.target marketpilot-dns.service
-ConditionPathExists=/etc/marketpilot/dns.env
 
 [Service]
 Type=oneshot
-EnvironmentFile=/etc/marketpilot/dns.env
+# 凭证默认走实例 RAM 角色；要覆盖域名、子域名或改用 AccessKey 时才需要这个文件
+EnvironmentFile=-/etc/marketpilot/dns.env
 ExecStart=/usr/bin/python3 /opt/marketpilot/deploy/dns/mp-dns.py up

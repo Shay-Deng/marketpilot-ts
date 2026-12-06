@@ -9,8 +9,10 @@
 #       mp-dns.py release         去掉 hold 并立刻指回本机
 #       mp-dns.py status          列出当前解析
 #       mp-dns.py selftest        用阿里云文档里的固定参数校验签名算法
-# 环境变量：ALIDNS_ACCESS_KEY_ID、ALIDNS_ACCESS_KEY_SECRET（/etc/marketpilot/dns.env，root 600，只给云解析权限）
-#          MP_DOMAIN（默认 marketpilotai.top）、MP_SUBDOMAINS（默认 "raffle erp grafana"）
+# 凭证：用实例 RAM 角色（默认 MarketPilotDnsRole，只授了云解析权限），从实例元数据拿临时凭证，机器上不放长期密钥。
+#      不在 ECS 上跑时，也可以用环境变量 ALIDNS_ACCESS_KEY_ID / ALIDNS_ACCESS_KEY_SECRET。
+# 环境变量：MP_ECS_RAM_ROLE（默认 MarketPilotDnsRole）、MP_DOMAIN（默认 marketpilotai.top）、
+#          MP_SUBDOMAINS（默认 "raffle erp grafana"）
 import hashlib
 import hmac
 import ipaddress
@@ -31,11 +33,11 @@ ALGORITHM = "ACS3-HMAC-SHA256"
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 # GitHub Pages 给根域名用的 4 个地址（docs.github.com：Managing a custom domain for your GitHub Pages site）
 PAGES_IPS = ["185.199.108.153", "185.199.109.153", "185.199.110.153", "185.199.111.153"]
-# ECS 实例元数据：这台机器分到的公网 IP（非 EIP 的公网地址也在 eipv4 下）
-METADATA_IPS = [
-    "http://100.100.100.200/latest/meta-data/eipv4",
-    "http://100.100.100.200/latest/meta-data/public-ipv4",
-]
+# ECS 实例元数据（加固模式：先 PUT 拿 token 再读）
+METADATA = "http://100.100.100.200/latest"
+# 这台机器分到的公网 IP（非 EIP 的公网地址也在 eipv4 下）
+METADATA_IPS = ["meta-data/eipv4", "meta-data/public-ipv4"]
+ROLE = os.environ.get("MP_ECS_RAM_ROLE", "MarketPilotDnsRole")
 HOLD_FILE = "/run/marketpilot-dns.hold"
 TTL = "600"
 
@@ -55,7 +57,7 @@ def _enc(s: str) -> str:
 
 
 def sign(method: str, host: str, action: str, version: str, query: dict, key_id: str, secret: str,
-         date: str, nonce: str) -> dict:
+         date: str, nonce: str, token: str = "") -> dict:
     headers = {
         "host": host,
         "x-acs-action": action,
@@ -64,6 +66,9 @@ def sign(method: str, host: str, action: str, version: str, query: dict, key_id:
         "x-acs-signature-nonce": nonce,
         "x-acs-version": version,
     }
+    # 临时凭证要带 STS token，且参与签名
+    if token:
+        headers["x-acs-security-token"] = token
     names = sorted(headers)
     canonical_query = "&".join(f"{_enc(k)}={_enc(str(query[k]))}" for k in sorted(query))
     canonical_headers = "".join(f"{n}:{headers[n].strip()}\n" for n in names)
@@ -80,13 +85,40 @@ class ApiError(Exception):
     pass
 
 
+def metadata(path: str) -> str:
+    tok = urllib.request.Request(f"{METADATA}/api/token", method="PUT",
+                                 headers={"X-aliyun-ecs-metadata-token-ttl-seconds": "60"})
+    with urllib.request.urlopen(tok, timeout=3) as res:
+        token = res.read().decode()
+    req = urllib.request.Request(f"{METADATA}/{path}", headers={"X-aliyun-ecs-metadata-token": token})
+    with urllib.request.urlopen(req, timeout=3) as res:
+        return res.read().decode().strip()
+
+
+_creds: dict = {}
+
+
+def credentials() -> tuple:
+    """返回 (AccessKeyId, AccessKeySecret, SecurityToken)；临时凭证快过期时重新取"""
+    if os.environ.get("ALIDNS_ACCESS_KEY_ID") and os.environ.get("ALIDNS_ACCESS_KEY_SECRET"):
+        return os.environ["ALIDNS_ACCESS_KEY_ID"], os.environ["ALIDNS_ACCESS_KEY_SECRET"], ""
+    exp = _creds.get("Expiration", "")
+    if not exp or datetime.strptime(exp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp() - time.time() < 300:
+        try:
+            d = json.loads(metadata(f"meta-data/ram/security-credentials/{ROLE}"))
+        except (OSError, ValueError):
+            raise ApiError(f"从实例元数据拿不到 RAM 角色 {ROLE} 的临时凭证（实例绑定角色了吗？）") from None
+        if d.get("Code") != "Success":
+            raise ApiError(f"RAM 角色 {ROLE} 的临时凭证不可用：{d.get('Code')}")
+        _creds.clear()
+        _creds.update(d)
+    return _creds["AccessKeyId"], _creds["AccessKeySecret"], _creds["SecurityToken"]
+
+
 def call(action: str, **params) -> dict:
-    key_id = os.environ.get("ALIDNS_ACCESS_KEY_ID", "")
-    secret = os.environ.get("ALIDNS_ACCESS_KEY_SECRET", "")
-    if not key_id or not secret:
-        raise ApiError("缺 ALIDNS_ACCESS_KEY_ID / ALIDNS_ACCESS_KEY_SECRET（/etc/marketpilot/dns.env）")
+    key_id, secret, token = credentials()
     date = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    headers = sign("GET", ENDPOINT, action, API_VERSION, params, key_id, secret, date, uuid.uuid4().hex)
+    headers = sign("GET", ENDPOINT, action, API_VERSION, params, key_id, secret, date, uuid.uuid4().hex, token)
     url = f"https://{ENDPOINT}/?" + "&".join(f"{_enc(k)}={_enc(str(v))}" for k, v in sorted(params.items()))
     req = urllib.request.Request(url, headers={k: v for k, v in headers.items() if k != "host"})
     try:
@@ -159,10 +191,9 @@ def fqdn(rr: str) -> str:
 # ---- 本机状态 ----
 
 def public_ip() -> str:
-    for url in METADATA_IPS:
+    for path in METADATA_IPS:
         try:
-            with urllib.request.urlopen(url, timeout=3) as res:
-                ip = res.read().decode().strip()
+            ip = metadata(path)
             if isinstance(ipaddress.ip_address(ip), ipaddress.IPv4Address) and ipaddress.ip_address(ip).is_global:
                 return ip
         except (OSError, ValueError):

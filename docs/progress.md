@@ -1037,4 +1037,23 @@ S5 的"Redis 库存减少量 = 扣减流水条数"是按奖品对账的全局状
   - 无头浏览器：普通用户登录 → 抽奖 → 反馈 → 收到答复；员工看到反馈、证据和报告，能进运营后台。登录 cookie 在子域名间共享正常。
   - 子域名没登录时 302 跳回主站。
   - GitHub 上手动触发 uptime workflow 通过。
-- 注意：公网 IP 不是 EIP，节省停机后再开机 IP 会变，要去控制台改这 4 条 A 记录，否则域名指不到服务器。如果要自动更新（开机 DDNS）或停机时把域名切到 GitHub Pages 备用页，需要一个只有 DNS 权限的 RAM AccessKey，由你直接放到服务器上。
+- 公网 IP 不是 EIP，节省停机后再开机 IP 会变。下一节加了自动切换。
+
+## 域名自动切换：开机指回服务器，关机切到备用页（2026-12-06/07）
+
+**做法（`deploy/dns/`）**
+- `mp-dns.py`：只用 Python 标准库，按阿里云 V3 签名（ACS3-HMAC-SHA256）调云解析 API。`selftest` 用官方文档的固定参数校验签名。旧的 HMAC-SHA1 签名英文文档写明已停用，所以没用它。
+- 凭证：没有长期 AccessKey。新建 RAM 角色 `MarketPilotDnsRole`（信任 ECS 服务，只授 `AliyunDNSFullAccess`），绑定到这台实例。脚本从实例元数据（加固模式，先取 token）拿 STS 临时凭证，签名里带 `x-acs-security-token`。凭证一小时自动轮换，谁都不用看到或粘贴密钥。
+- `up`：等本机站点 `/healthz/ready` 返回 200（最多 10 分钟），从元数据读公网 IP，把 `@`、`raffle`、`erp`、`grafana` 四条 A 记录改成这个 IP 并启用。已经对的就不动。
+- `down`：`@` 改成 GitHub Pages 的 4 个地址，三个子域名暂停解析。`--hold` 在 `/run` 下留标记，定时同步不会把它切回来（重启后标记自动消失）。`release` 去掉标记并切回。
+- systemd：
+  - `marketpilot-dns.service`：开机跑 `up --wait 600`，关机跑 `down`。控制台"节省停机"是正常关机，会走到 ExecStop。
+  - `marketpilot-dns-sync.timer`：每 5 分钟跑一次 `up` 兜底，处理开机等待超时、强制停机没跑到 ExecStop、IP 变化等情况。它排在主服务之后，所以关机时先停它，不会把解析又切回来。
+  - `install.sh` 安装并启用。
+- GitHub Pages：公开仓库带 `CNAME` 文件（`scripts/publish-fallback.sh` 写入），自定义域名是 `marketpilotai.top`。副作用：服务器开着时，`shay-deng.github.io/marketpilot-demo` 会跳到主站。
+- 站外巡检：域名解析到 Pages 地址时，当作停机，跳过不报警。停机前不用再手动删 `SITE_URL` 变量。
+
+**偏离和说明**
+- 原计划是建 RAM 子账号、由人把 AccessKey 放到服务器上。改成实例 RAM 角色后，不需要任何长期密钥，用户同意了。之前建的子账号 `marketpilot-dns` 没有 AccessKey，也用不上。
+- 免费版 TTL 最小 10 分钟，所以切换最多要 10 分钟才对所有人生效。
+- 没配 `www`。
