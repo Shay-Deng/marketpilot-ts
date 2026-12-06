@@ -7,6 +7,7 @@ import { z } from "zod";
 
 // 接真实底座（大营销 + Java agent-adapter）的接口：
 //   /base/*                 真实底座的状态与故障注入（只在测试环境的 agent-adapter 打开注入器时可用）
+//   /raffle/welcome-credit  抽奖页新用户的体验积分（同样只在测试环境可用）
 //   /ops/*                  运营侧 ES 明细查询与低频统计，不经过 Agent
 //   /runs/:id/actions/:i/*  报告里高风险动作的审批：试执行 → 人工批准（gateway 签发票据）→ 命令网关执行 → 回读
 // 票据密钥只在 gateway：worker 和模型拿不到，伪造不了（design.md §命令信封、决策表 #6）
@@ -17,7 +18,7 @@ export interface RealBaseDeps {
 }
 
 const InjectBody = z.object({
-  scenario: z.enum(["F1", "F2", "F4", "F6"]),
+  scenario: z.enum(["F1", "F2", "F3", "F4", "F5", "F6", "F7"]),
   seed: z.number().int().min(1).max(1_000_000).optional(),
 });
 
@@ -29,16 +30,22 @@ const ApproveBody = z.object({
 const SCENARIO_TITLES: Record<string, string> = {
   F1: "发奖消息丢失（MQ 拒收，任务表却标记已发送）",
   F2: "Redis 库存被手工改成 0（数据库还有货）",
+  F3: "次数锁未解锁走兜底（预期结果，不是故障）",
   F4: "规则树接错（扣了库存却发兜底奖品）",
+  F5: "活动未装配就开放（Redis 里没有奖品库存）",
   F6: "黑名单接管（预期结果，不是故障）",
+  F7: "风控中台封号（模拟外部系统，预期结果）",
 };
 
-// 注入手段（演示页展示）：全部是在大营销上真实制造的
+// 注入手段（演示页展示）：除 F7 外都是在大营销上真实制造的；风控中台是外部系统，底座没有对接，F7 由适配层模拟
 const SCENARIO_HOW: Record<string, string> = {
   F1: "给发奖队列临时下发拒收策略，底座不开发布确认，消息丢了任务表却记成已发送。",
   F2: "把随机积分的 Redis 库存直接 SET 成 0，再让用户抽奖：抽中它时库存扣减失败、走兜底。下一次注入前自动恢复原值。",
+  F3: "一批新用户各抽一次，挑一个抽中「抽满 N 次才解锁」的奖品、被次数锁拦下走兜底的用户。底座什么都不改。",
   F4: "给主规则树加一条「库存扣减成功 → 兜底」的连线并清掉底座的规则树缓存。下一次注入前自动删掉这条连线。",
+  F5: "删掉策略下所有奖品的 Redis 库存 key（模拟 Redis 迁移后没重新装配），再开放抽奖：库存扣减全部失败、走兜底。下一次注入前自动恢复。",
   F6: "把目标用户加进策略的黑名单规则，再让他抽奖。",
+  F7: "风控中台是外部系统，这里用一张名单表模拟：随机把一个账号列入高风险名单，再让他抽奖。",
 };
 
 export function registerRealBase(
@@ -97,6 +104,20 @@ export function registerRealBase(
     if (await d.rateLimited(req, reply, "inject")) return reply;
     try {
       return await ops.reset();
+    } catch (err) {
+      return portFail(reply, err);
+    }
+  });
+
+  // 抽奖页（raffle 子站点，Caddy 转发到这里）新用户的体验积分
+  const WelcomeBody = z.object({ userId: z.string().regex(/^[A-Za-z0-9_]{3,32}$/) });
+  app.post("/raffle/welcome-credit", async (req, reply) => {
+    if (!ops) return d.fail(reply, 404, "没有配置真实底座（AGENT_ADAPTER_URL）");
+    if (await d.rateLimited(req, reply, "welcome")) return reply;
+    const body = WelcomeBody.safeParse(req.body ?? {});
+    if (!body.success) return d.fail(reply, 400, "用户 ID 只能是 3-32 位字母、数字、下划线");
+    try {
+      return await ops.welcomeCredit(body.data.userId);
     } catch (err) {
       return portFail(reply, err);
     }

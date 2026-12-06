@@ -168,6 +168,62 @@ describe("gateway 端到端", () => {
     const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
     expect((await fetch(`${base}/demo/scenarios`, { headers: { cookie } })).status).toBe(200);
     expect((await fetch(`${base}/healthz/ready`)).status).toBe(200);
+    // Caddy forward_auth 用的检查接口：底座子站点只在已登录时放行
+    expect((await fetch(`${base}/auth/check`)).status).toBe(401);
+    expect((await fetch(`${base}/auth/check`, { headers: { cookie } })).status).toBe(204);
+  });
+
+  it("两级权限：普通邀请码只能用抽奖页接口，排查台接口 403；员工码都能用", async () => {
+    const { base } = await makeApp({ inviteCodes: ["user-2026"], staffCodes: ["staff-2026"] });
+    const login = async (code: string) => {
+      const r = await fetch(`${base}/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }) });
+      return { cookie: r.headers.get("set-cookie")!.split(";")[0]!, role: ((await r.json()) as { role: string }).role };
+    };
+    const user = await login("user-2026");
+    const staff = await login("staff-2026");
+    expect([user.role, staff.role]).toEqual(["user", "staff"]);
+    expect((await fetch(`${base}/runs`, { headers: { cookie: user.cookie } })).status).toBe(403);
+    expect((await fetch(`${base}/runs`, { headers: { cookie: staff.cookie } })).status).toBe(200);
+    // 运营后台 / 监控的 forward_auth 要员工权限，抽奖页登录即可
+    expect((await fetch(`${base}/auth/check?role=staff`, { headers: { cookie: user.cookie } })).status).toBe(401);
+    expect((await fetch(`${base}/auth/check`, { headers: { cookie: user.cookie } })).status).toBe(204);
+    expect((await fetch(`${base}/auth/check?role=staff`, { headers: { cookie: staff.cookie } })).status).toBe(204);
+    // 用户反馈：提交后只能看到状态和答复；别人的用户 ID 查不到
+    const fb = await fetch(`${base}/raffle/feedback`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: user.cookie },
+      body: JSON.stringify({ userId: "guest_e2e01", content: `抽到的结果不对 ${randomUUID().slice(0, 6)}` }),
+    });
+    expect(fb.status).toBe(202);
+    const v = (await fb.json()) as Record<string, unknown>;
+    expect(Object.keys(v).sort()).toEqual(["content", "createdAt", "feedbackId", "reply", "state"]);
+    expect(v["state"]).toBe("PROCESSING");
+    expect((await fetch(`${base}/raffle/feedback/${String(v["feedbackId"])}?userId=guest_e2e01`, { headers: { cookie: user.cookie } })).status).toBe(200);
+    expect((await fetch(`${base}/raffle/feedback/${String(v["feedbackId"])}?userId=guest_other`, { headers: { cookie: user.cookie } })).status).toBe(404);
+    // 从抽奖记录点进来的反馈带上"多少秒之前"，换算成服务器时间的 drawAt，排查只看这一次
+    const fb2 = await fetch(`${base}/raffle/feedback`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: user.cookie },
+      body: JSON.stringify({ userId: "guest_e2e01", content: `这次抽奖不对 ${randomUUID().slice(0, 6)}`, drawAgoSec: 30 }),
+    });
+    const id2 = String(((await fb2.json()) as Record<string, unknown>)["feedbackId"]);
+    const run2 = (await (await fetch(`${base}/runs/${id2}`, { headers: { cookie: staff.cookie } })).json()) as { input: { drawAt?: string } };
+    expect(Math.abs(Date.now() - 30_000 - Date.parse(run2.input.drawAt!))).toBeLessThan(5_000);
+    // 排查台的"用户原话"：员工看得到用户自己写的内容和针对的抽奖；普通用户 403
+    const t = (await (await fetch(`${base}/runs/${id2}/ticket`, { headers: { cookie: staff.cookie } })).json()) as Record<string, unknown>;
+    expect(t["source"]).toBe("feedback");
+    expect(String(t["content"])).toMatch(/^这次抽奖不对/);
+    expect(t["drawAt"]).toBe(run2.input.drawAt);
+    expect((t["userReply"] as { state: string }).state).toBe("PROCESSING");
+    expect((await fetch(`${base}/runs/${id2}/ticket`, { headers: { cookie: user.cookie } })).status).toBe(403);
+    // 同一个反馈的排查过程，普通用户看不到
+    expect((await fetch(`${base}/runs/${String(v["feedbackId"])}`, { headers: { cookie: user.cookie } })).status).toBe(403);
+  });
+
+  it("配了 cookie 域名：登录 cookie 带 Domain，子域名共用", async () => {
+    const { base } = await makeApp({ inviteCodes: ["demo-2026"], cookieDomain: "demo.example.com" });
+    const login = await fetch(`${base}/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: "demo-2026" }) });
+    expect(login.headers.get("set-cookie")).toContain("Domain=demo.example.com");
   });
 
   it("每日模型预算为 0：提交 run 返回友好提示", async () => {

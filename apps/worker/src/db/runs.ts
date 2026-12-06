@@ -19,6 +19,8 @@ export interface RunRow {
   attempts: number;
   traceId: string | null;
   traceparent: string | null;
+  // 谁提交的：排查台是 IP；底座抽奖页的用户反馈是 raffle:<用户 ID>
+  createdBy: string | null;
   createdAt: string;
   finishedAt: string | null;
 }
@@ -40,6 +42,7 @@ function toRun(r: Record<string, unknown>): RunRow {
     attempts: Number(r["attempts"]),
     traceId: (r["trace_id"] as string | null) ?? null,
     traceparent: (r["traceparent"] as string | null) ?? null,
+    createdBy: (r["created_by"] as string | null) ?? null,
     createdAt: iso(r["created_at"])!,
     finishedAt: iso(r["finished_at"]),
   };
