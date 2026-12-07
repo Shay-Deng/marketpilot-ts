@@ -3,6 +3,7 @@ import { Id, IsoDateTime } from "./common.js";
 import { CopilotInterrupt, CopilotResult } from "./copilot.js";
 import { FaqReport } from "./knowledge.js";
 import { RcaReport } from "./rca-report.js";
+import { RiskBrief } from "./risk-brief.js";
 import { ToolErrorCode } from "./tool-result.js";
 
 // SSE 业务事件（design.md §实现蓝图/SSE 事件类型）。图内部的节点事件不直接暴露，由事件适配层转换
@@ -86,6 +87,13 @@ export const FaqCompletedEvent = z.object({
   payload: z.object({ report: FaqReport, durationMs: z.number() }),
 });
 
+// 风控研判完成（plan-phase2.md M16）
+export const RiskCompletedEvent = z.object({
+  ...base,
+  type: z.literal("risk.completed"),
+  payload: z.object({ brief: RiskBrief, durationMs: z.number() }),
+});
+
 export const RunEvent = z.discriminatedUnion("type", [
   RunStartedEvent,
   StepStartedEvent,
@@ -100,6 +108,7 @@ export const RunEvent = z.discriminatedUnion("type", [
   CopilotWaitingEvent,
   CopilotCompletedEvent,
   FaqCompletedEvent,
+  RiskCompletedEvent,
 ]);
 export type RunEvent = z.infer<typeof RunEvent>;
 export type RunEventType = RunEvent["type"];

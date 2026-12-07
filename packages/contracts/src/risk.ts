@@ -103,6 +103,8 @@ export interface RiskSignalPort {
   // 没有画像时抛 PortError("NOT_FOUND")
   getProfile(subjectType: RiskSubjectType, subjectValue: string, scene?: RiskScene): Promise<RiskProfile>;
   getGang(gangId: string): Promise<RiskGang>;
+  // 一批账号的画像（研判取批次时用）：一次最多 500 个，没有画像的不返回
+  getProfiles(userIds: string[], scene?: RiskScene): Promise<RiskProfile[]>;
 }
 
 // ---------- 增长 / 渠道系统（大营销没有这套体系，由 mock 服务提供） ----------

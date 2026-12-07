@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id, IsoDateTime } from "./common.js";
+import { RiskRunInput } from "./risk-brief.js";
 
 // run 状态机（design.md §执行状态机；plan.md §3 #13 增加 QUEUED）
 export const RUN_STATUSES = [
@@ -18,7 +19,7 @@ export type RunStatus = z.infer<typeof RunStatus>;
 
 export const TERMINAL_RUN_STATUSES: readonly RunStatus[] = ["DONE", "FAILED", "CANCELLED"];
 
-export const AgentName = z.enum(["rca", "copilot", "faq"]);
+export const AgentName = z.enum(["rca", "copilot", "faq", "risk"]);
 export type AgentName = z.infer<typeof AgentName>;
 
 // 提交 run：提交和订阅分开，POST /runs 立即返回 runId
@@ -41,6 +42,8 @@ export const SubmitRunRequest = z.object({
     drawAwardId: Id.optional(),
     // 舆情突发触发的排查（design §不重复触发）：run 失败时按它释放抢占，下次触发可以重建
     incidentKey: z.string().min(8).max(80).optional(),
+    // 风控研判的唤醒包输入（plan-phase2.md M16）：活动和触发；ticketText 放告警说明
+    risk: RiskRunInput.optional(),
   }),
   // 仿真底座的数据集 id（plan.md §3 #18），只在接仿真底座时使用
   datasetId: Id.optional(),
