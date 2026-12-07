@@ -1766,7 +1766,7 @@ node scripts/raffle-smoke.mjs http://127-0-0-1.sslip.io:8080 <员工码>
 
 ---
 
-## 实现：工单分诊与归并、规则答疑（2026-12-07，本机已完成，线上未动）
+## 实现：工单分诊与归并、规则答疑（2026-12-07，本机已完成，已随 M17 上线）
 
 对应章节：design.md §工作流③ 工单分诊与归并、§工作流④ 规则答疑、§Agent② 批量模式与子 Agent、§协作与仲裁 不重复触发、§核心表、§工单分诊与归并评测集。
 
@@ -1884,3 +1884,80 @@ mvn -B -q -f java/agent-adapter/pom.xml test
   - S7 组只排查 1 次，结论补发；
   - 一张卡 24/24 补发成功。
 - 抽奖页冒烟（`scripts/raffle-smoke.mjs`）：通过，反馈经工单分诊后收到答复。
+
+## M17 上线：第 2 阶段部署到线上（2026-12-07，已上线）
+
+### 做了什么
+- **线上原来的状态**：还是第 1 阶段（只有 RCA），Copilot、知识检索、工单分诊与归并、规则答疑都没上过线。
+- **配置**：
+  - 服务器 `.env` 新增 `BASE_MYSQL_CONFIG_PASSWORD`。它是在服务器上随机生成的，没有出过服务器。改之前备份成 `.env.bak-before-phase2`。
+  - 其余新增项（`COPILOT_ENABLED`、`KB_*`、`TICKET_VERIFY_PER_SECOND`）都用默认值。
+- **底座库**：
+  - 在服务器上跑了 `scripts/apply-agent-schema.sh .env`，补上 agent-adapter 的新表和受限账号 `agent_cfg`。
+  - 再把 `agent_cfg` 的密码改成 `.env` 里的新值。实测新密码能登录，本机默认密码 `agent_cfg_dev_only` 被拒。
+- **代码**：
+  - 用 `git archive HEAD` 传到 `/opt/marketpilot`，并删掉已从仓库删除的 `apps/gateway/test/feedback.test.ts`。
+  - 服务器上记录部署版本到 `.deployed-rev`。
+- **构建与更新**：
+  - 在服务器上构建 gateway（worker 共用这个镜像）、web、agent-adapter。base-app 和 erp 没变，不用重建。
+  - 然后 `up -d --remove-orphans`。迁移 4、5、6、8、9 在 worker 启动时自动执行。
+- **知识库**：
+  - 活动规则、配置字典、故障码由 worker 启动时自动入库。第一次入库时 agent-adapter 还没就绪，规则和字典失败了，一分钟后自动重试成功。
+  - 代码摘要和原文（D6）在服务器上没有源码可跑，改为从本机私有库导出 `java:` 开头的当前版本段落（620 段）和摘要缓存（291 条），用二进制 COPY 导入线上库。
+  - 导出文件只放在本机临时目录，导入后两边都已删除，没进仓库和镜像。
+- **清理**：
+  - 服务器：清了约 1.6G 不用的构建缓存，删了一个空的 `.env` 备份。容器日志本来就封了顶，没有旧镜像残留。
+  - 本机：删了临时目录（含导出的代码摘要）、遗留的 `apps/stream`（只剩 node_modules）、旧评测报告、RocketMQ 镜像和 3 天前的构建缓存。
+
+### 和设计的偏离（原因）
+- **代码摘要入库方式**：设计和 progress 写的是"在能读到底座源码的机器上把源码只读挂进容器跑 `kb-ingest-code.ts`"。线上服务器没有底座源码，我不想为此把源码传上去，所以改为导入本机已入库的结果。
+  - 向量模型相同（text-embedding-v4/1024），检索结果一致。
+  - 代价：底座代码变了要先在本机重新入库，再导一次。
+
+### 线上验收结果（全部通过）
+- `scripts/accept-prod.sh https://marketpilotai.top <员工码>`（在服务器上跑）：
+  - 就绪 200，没码 401；
+  - F1 运行中对租约持有者发 SIGTERM，被另一个 worker 接手（fence 1 → 5），结论 ROOT_CAUSE_FOUND；
+  - 工具没重复执行，SSE 41 条连续。
+- `node scripts/accept-knowledge.mjs https://marketpilotai.top/api <员工码>`：
+  - 真实向量模型；活动规则 2 份 15 段，字典 22 段，故障码 48 段，代码摘要 294 段；
+  - 按事件时间选版本、规则答疑引用条款、注入式提问不越界、结案入库幂等，检索结果没有课程品牌。
+- `node scripts/accept-tickets.mjs https://marketpilotai.top/api <员工码>`：
+  - 生成器分诊 11/12，注入样本 2 张都有可疑标记；
+  - 真实底座卡住 60 人，工单交完后 1.5 分钟突发告警；
+  - S7 组 60 人只排查 1 次，结论补发；2 张卡，每张 ≤ 50 人；
+  - 批准第一张，50/50 补发成功；用户看到固定的"已为你补发"答复；
+  - 用时 2.8 分钟。
+- `node scripts/accept-copilot.mjs https://marketpilotai.top/api <员工码>`：
+  - 反问、审批、重复批准被拒；
+  - 新建活动 900001 并装配，服务端回读查找表一致；
+  - 改运行中活动的概率被拒，补库存生效。
+  - 注意：脚本里的"装配逐格对照"读的是本机容器，对线上不算数，线上以服务端回读为准。
+  - 线上因此多了一个验收活动 900001。
+- `node scripts/raffle-smoke.mjs https://marketpilotai.top <邀请码>`：领积分、抽奖、刷新记录还在、反馈收到答复、页面无报错。
+- 页面检查：
+  - 登录后 `raffle.marketpilotai.top/about.html` 有"工单归并"一节，没有品牌词和"舆情"；
+  - 主站有「工单」页；
+  - `/api/healthz/deep` 全部 ok。
+
+### 怎么验收
+员工码和邀请码都从服务器 `.env` 读，不要经过 pnpm（会回显命令行）：
+```bash
+STAFF="$(ssh marketpilot "sudo grep '^STAFF_CODES=' /opt/marketpilot/.env | cut -d= -f2- | cut -d, -f1")"
+node scripts/accept-tickets.mjs https://marketpilotai.top/api "$STAFF"
+node scripts/accept-knowledge.mjs https://marketpilotai.top/api "$STAFF"
+```
+预期：两个脚本最后分别输出"工单分诊与归并验收全部通过""知识检索验收全部通过"。
+
+也可以在页面上手动看：
+- 主站员工登录 →「工单」→「突发演示：F1 卡住 60 人」：约 3 分钟后出现 🔥 incident、S7 组和补发卡。
+- Copilot 页：可以新建活动。
+
+### 待你决定
+- **M17 还剩的几项**（plan-phase2 §M17）：
+  - 生成内容审核（敏感词表 + 审核模型），做还是写进已知局限；
+  - README 演示指南还停在第 1 阶段，要补 Copilot、知识检索、工单分诊；
+  - 简历数字换成实测值。
+- **验收活动 900001** 留在线上，要不要清掉。只能改数据，不能改底座代码，清掉的方式是把它的结束时间改到现在。
+- **旧的 `.env` 备份**：服务器上还有 5 个（`.bak-20261206135124`、`.bak-20261206140016`、`.bak-sslip`、`.bak-before-cv`、`.bak-before-phase2`），都是 root 600，里面有旧密钥，留不留由你定。
+- 模型 API key 演示后记得轮换。
