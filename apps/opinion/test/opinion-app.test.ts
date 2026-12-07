@@ -32,7 +32,7 @@ describe("突发检测任务", () => {
     const store = new MemoryOpinionStore();
     const { repo, opened } = fakeRepo();
     const events: IncidentEvent[] = [];
-    const det = new OpinionDetector({ store, repo, emit: async (e) => void events.push(e), alert: async () => undefined, graceMs: 5_000 });
+    const det = new OpinionDetector({ store, repo, emit: async (e) => void events.push(e), graceMs: 5_000 });
     // 过去 60 分钟每分钟 2 人投诉
     for (let m = 0; m < 60; m++) await fill(store, "100301", "NOT_RECEIVED", T0 + m * M, 2);
     const burst = [60, 70, 70, 150, 160];
@@ -50,26 +50,24 @@ describe("突发检测任务", () => {
     expect(events[0]!.affected).toBe(130);
   });
 
-  it("攻略外传突发：开事件、推告警，不触发 RCA", async () => {
+  it("质疑中奖率突发：开事件，不触发 RCA", async () => {
     const store = new MemoryOpinionStore();
     const { repo, opened } = fakeRepo();
     const events: IncidentEvent[] = [];
-    const alerts: Record<string, unknown>[] = [];
-    const det = new OpinionDetector({ store, repo, emit: async (e) => void events.push(e), alert: async (a) => void alerts.push(a) });
+    const det = new OpinionDetector({ store, repo, emit: async (e) => void events.push(e) });
     for (let i = 0; i < 2; i++) {
       const w = T0 + i * M;
-      await fill(store, "100301", "EXPLOIT_LEAK", w, 60, 0);
+      await fill(store, "100301", "RATE_DOUBT", w, 60, 0);
       await det.tick(w + M + 6_000);
     }
     expect(opened).toHaveLength(1);
     expect(events).toEqual([]);
-    expect(alerts[0]).toMatchObject({ kind: "OPINION_BURST", label: "EXPLOIT_LEAK" });
   });
 
   it("小基数：每分钟 3 人，不开事件", async () => {
     const store = new MemoryOpinionStore();
     const { repo, opened } = fakeRepo();
-    const det = new OpinionDetector({ store, repo, emit: async () => undefined, alert: async () => undefined });
+    const det = new OpinionDetector({ store, repo, emit: async () => undefined });
     for (let i = 0; i < 3; i++) {
       await fill(store, "100301", "NOT_RECEIVED", T0 + i * M, 3, 0);
       await det.tick(T0 + (i + 1) * M + 6_000);
@@ -80,7 +78,7 @@ describe("突发检测任务", () => {
   it("安静 30 分钟后关闭事件", async () => {
     const store = new MemoryOpinionStore();
     const { repo, closed } = fakeRepo();
-    const det = new OpinionDetector({ store, repo, emit: async () => undefined, alert: async () => undefined });
+    const det = new OpinionDetector({ store, repo, emit: async () => undefined });
     for (let i = 0; i < 2; i++) {
       await fill(store, "100301", "SYSTEM_ERROR", T0 + i * M, 80, 0);
       await det.tick(T0 + (i + 1) * M + 6_000);

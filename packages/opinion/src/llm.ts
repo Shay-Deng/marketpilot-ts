@@ -32,7 +32,6 @@ const GUIDE: Record<OpinionLabel, string> = {
   RATE_DOUBT: "质疑中奖概率、怀疑有黑幕或内定、抱怨总抽不中",
   RULES_CONFUSED: "看不懂活动规则，问规则怎么算（门槛、解锁、兑换、保底等）",
   SYSTEM_ERROR: "页面或接口出错：报错、闪退、白屏、加载失败、点了没反应",
-  EXPLOIT_LEAK: "外传薅羊毛攻略、教程、脚本、批量注册小号、卡漏洞的方法",
   RISK_APPEAL: "认为自己被风控、封号、限制或只给兜底奖是误判，提出申诉",
   POSITIVE: "满意、感谢、晒中奖等正向内容",
   IRRELEVANT: "和抽奖活动无关的内容（闲聊、广告、招聘等）",

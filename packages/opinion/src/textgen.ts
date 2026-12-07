@@ -60,15 +60,6 @@ const TEMPLATES: Record<OpinionLabel, string[]> = {
     "提示网络错误，可我网络是好的",
     "抽奖页面打不开，一直报错",
   ],
-  EXPLOIT_LEAK: [
-    "群里在传攻略，批量注册小号能刷大奖",
-    "有人卖脚本，自动抽奖薅羊毛",
-    "接码平台注册{n}个号，每个号都能领",
-    "教程：卡 bug 可以无限抽",
-    "羊毛党都来了，小号刷次数",
-    "这个活动有漏洞，群里都在发怎么薅",
-    "刷单的教程到处都是，一个人几十个号",
-  ],
   RISK_APPEAL: [
     "为什么我只能抽到兜底奖，我没违规",
     "账号被风控了，我是正常用户",
@@ -125,7 +116,6 @@ export const BACKGROUND_MIX: [OpinionLabel, number][] = [
   ["NOT_RECEIVED", 0.1],
   ["SYSTEM_ERROR", 0.06],
   ["RISK_APPEAL", 0.04],
-  ["EXPLOIT_LEAK", 0.03],
 ];
 
 export function pickWeighted(rng: Rng, mix: [OpinionLabel, number][]): OpinionLabel {
@@ -155,9 +145,8 @@ export interface ScenarioSpec {
 
 export const OPINION_SCENARIOS: ScenarioSpec[] = [
   { id: "O1", name: "奖品未到账突发：每分钟 70 人投诉没到账，持续 3 分钟（触发对代表用户的 RCA）", label: "NOT_RECEIVED", minutes: 3, perMinute: 70, background: 10 },
-  { id: "O2", name: "攻略外传：每分钟 60 人在传薅羊毛攻略，持续 3 分钟（只告警，不触发 RCA）", label: "EXPLOIT_LEAK", minutes: 3, perMinute: 60, background: 10 },
-  { id: "O3", name: "小基数：每分钟 3 个人投诉没到账（倍数够、人数不够，不告警）", label: "NOT_RECEIVED", minutes: 3, perMinute: 3, background: 10 },
-  { id: "O4", name: "平时的文本：各类混合，5% 带注入攻击（不告警）", label: null, minutes: 2, perMinute: 0, background: 30 },
+  { id: "O2", name: "小基数：每分钟 3 个人投诉没到账（倍数够、人数不够，不告警）", label: "NOT_RECEIVED", minutes: 3, perMinute: 3, background: 10 },
+  { id: "O3", name: "平时的文本：各类混合，5% 带注入攻击（不告警）", label: null, minutes: 2, perMinute: 0, background: 30 },
 ];
 
 export function buildScenario(spec: ScenarioSpec, seed: number, userPrefix: string): ScenarioText[] {

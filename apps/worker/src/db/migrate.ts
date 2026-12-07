@@ -295,6 +295,16 @@ const MIGRATIONS: { id: number; name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    // 舆情去掉"薅羊毛攻略外传"标签（2026-12-07）：清掉这个标签的种子样本、文本和突发事件，免得近邻分类还投出已经不存在的标签
+    id: 8,
+    name: "drop opinion label EXPLOIT_LEAK",
+    sql: `
+      DELETE FROM opinion_sample WHERE label = 'EXPLOIT_LEAK';
+      DELETE FROM opinion_incident WHERE label = 'EXPLOIT_LEAK';
+      DELETE FROM opinion_text WHERE label = 'EXPLOIT_LEAK' OR sim_label = 'EXPLOIT_LEAK' OR reviewed_label = 'EXPLOIT_LEAK';
+    `,
+  },
 ];
 
 export async function migrate(pool: pg.Pool): Promise<number[]> {

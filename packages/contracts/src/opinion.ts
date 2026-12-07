@@ -4,8 +4,8 @@ import { Id, IsoDateTime } from "./common.js";
 // 舆情快路径（design.md §Agent③ 舆情风控：分类 · 计数 · 识别；plan-phase2.md M15）
 // 分类、计数、突发检测全是代码；模型只处理前两级都不确定的长尾文本
 
-// 标签体系：奖品未到账 · 质疑中奖率 · 规则看不懂 · 系统报错 · 薅羊毛攻略外传 · 风控申诉 · 正向 · 无关
-export const OPINION_LABELS = ["NOT_RECEIVED", "RATE_DOUBT", "RULES_CONFUSED", "SYSTEM_ERROR", "EXPLOIT_LEAK", "RISK_APPEAL", "POSITIVE", "IRRELEVANT"] as const;
+// 标签体系：奖品未到账 · 质疑中奖率 · 规则看不懂 · 系统报错 · 风控申诉 · 正向 · 无关
+export const OPINION_LABELS = ["NOT_RECEIVED", "RATE_DOUBT", "RULES_CONFUSED", "SYSTEM_ERROR", "RISK_APPEAL", "POSITIVE", "IRRELEVANT"] as const;
 export const OpinionLabel = z.enum(OPINION_LABELS);
 export type OpinionLabel = z.infer<typeof OpinionLabel>;
 
@@ -14,14 +14,13 @@ export const OPINION_LABEL_NAMES: Record<OpinionLabel, string> = {
   RATE_DOUBT: "质疑中奖率",
   RULES_CONFUSED: "规则看不懂",
   SYSTEM_ERROR: "系统报错",
-  EXPLOIT_LEAK: "薅羊毛攻略外传",
   RISK_APPEAL: "风控申诉",
   POSITIVE: "正向",
   IRRELEVANT: "无关",
 };
 
 // 做突发检测的标签：正向和无关不检测
-export const BURST_LABELS: readonly OpinionLabel[] = ["NOT_RECEIVED", "RATE_DOUBT", "RULES_CONFUSED", "SYSTEM_ERROR", "EXPLOIT_LEAK", "RISK_APPEAL"];
+export const BURST_LABELS: readonly OpinionLabel[] = ["NOT_RECEIVED", "RATE_DOUBT", "RULES_CONFUSED", "SYSTEM_ERROR", "RISK_APPEAL"];
 
 // 文本来源：抽奖页反馈、客服工单、评论；SIM 是文本生成器造的
 export const OpinionSource = z.enum(["FEEDBACK", "TICKET", "COMMENT", "SIM"]);

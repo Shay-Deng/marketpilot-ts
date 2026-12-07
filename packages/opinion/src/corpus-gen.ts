@@ -19,7 +19,6 @@ const STYLE: Record<OpinionLabel, string> = {
   RATE_DOUBT: "怀疑中奖概率有问题、黑幕、内定、抽很多次都不中、只给积分",
   RULES_CONFUSED: "看不懂活动规则，问门槛、解锁、兑换次数、保底、必中、活动时间是怎么规定的",
   SYSTEM_ERROR: "页面或 App 报错、闪退、白屏、加载失败、按钮没反应、提示系统繁忙",
-  EXPLOIT_LEAK: "在传薅羊毛攻略、脚本、批量注册小号、接码、卡 bug 的方法，或者举报有人这么做",
   RISK_APPEAL: "觉得自己被风控、封号、限制、只能抽兜底奖是误判，要申诉或要说法",
   POSITIVE: "满意、感谢、晒中奖、夸活动",
   IRRELEVANT: "和抽奖活动无关：闲聊、广告、招聘、问别的业务、无意义字符",

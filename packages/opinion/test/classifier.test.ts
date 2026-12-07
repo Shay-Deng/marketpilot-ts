@@ -9,7 +9,6 @@ describe("第 1 级规则", () => {
     ["抽了 50 次一次都没中，黑幕吧", "RATE_DOUBT"],
     ["解锁是怎么算的，看不懂", "RULES_CONFUSED"],
     ["点抽奖一直转圈加载不出来", "SYSTEM_ERROR"],
-    ["群里在传攻略，批量注册小号", "EXPLOIT_LEAK"],
     ["账号被风控了，我是正常用户", "RISK_APPEAL"],
     ["中了台灯太开心了", "POSITIVE"],
     ["在吗", "IRRELEVANT"],

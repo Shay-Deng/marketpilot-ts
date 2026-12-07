@@ -13,7 +13,7 @@ import { z } from "zod";
 //   POST /opinion/texts/:id/review  人工复核：改标签，同时进第 2 级样本库（立即生效）
 //   GET  /opinion/incidents         突发事件和它触发的 RCA
 //   GET  /opinion/series            某 (活动, 标签) 最近 60 分钟的影响人数、参与人数和最近一次判定
-//   POST /opinion/inject            文本生成器剧本（O1～O4），按真实时间往文本流里发
+//   POST /opinion/inject            文本生成器剧本（O1～O3），按真实时间往文本流里发
 //   GET  /opinion/inject            正在跑的剧本
 
 const INJECT_LOCK = "mp:op:inject-lock";
