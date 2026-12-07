@@ -1,11 +1,13 @@
+import { compileCopilotGraph, runCopilot } from "@marketpilot/agents-copilot";
 import { compileRcaGraph, type RcaDeps, runRca } from "@marketpilot/agents-rca";
-import type { MarketingReadPort, RunEventDraft } from "@marketpilot/contracts";
+import { type CopilotConfigPort, CopilotRunInput, type MarketingCommandPort, type MarketingReadPort, type RunEventDraft } from "@marketpilot/contracts";
 import { type BreakerRegistry, createReadPortTools, type ModelGateway, ToolRegistry } from "@marketpilot/harness";
 import type { Ontology } from "@marketpilot/operators";
 import { context } from "@opentelemetry/api";
 import type pg from "pg";
 import { CoalescingEmitter } from "./coalesce.js";
 import { log as ctxLog, runContext } from "./context.js";
+import { CopilotSessionRepo } from "./db/copilot.js";
 import { RunRepo, type RunRow } from "./db/runs.js";
 import { AuditLog, PgEvidenceStore, PgInvocationLog, PgResultStore } from "./db/stores.js";
 import { createFencedSaver, FencedError } from "./fenced-checkpointer.js";
@@ -24,6 +26,8 @@ export interface ExecutorDeps {
   modelFor: (run: RunRow) => ModelGateway;
   // 按 run 选读端口：仿真数据集或真实底座；reportedAt 是数据集的"当前时刻"
   portFor: (run: RunRow) => Promise<{ port: MarketingReadPort; reportedAt?: string }>;
+  // Copilot 的配置读端口和命令端口；没配置真实底座时为空，Copilot run 直接失败
+  copilotFor?: (run: RunRow) => { config: CopilotConfigPort; commands: MarketingCommandPort } | null;
   lease?: LeaseOptions;
   // 事件落库；默认 RunRepo.appendEvent（落库后 NOTIFY）
   sink?: (e: RunEventDraft) => Promise<void>;
@@ -40,7 +44,8 @@ export interface ExecOptions {
   drain?: AbortSignal;
 }
 
-export type ExecOutcome = "DONE" | "FAILED" | "CANCELLED" | "SKIPPED" | "LOST" | "RETRY" | "DRAINED";
+// PARKED：Copilot 停在反问 / 审批，等回复后重新入队
+export type ExecOutcome = "DONE" | "FAILED" | "CANCELLED" | "SKIPPED" | "LOST" | "RETRY" | "DRAINED" | "PARKED";
 
 export async function executeRun(d: ExecutorDeps, runId: string, opts: ExecOptions = {}): Promise<ExecOutcome> {
   const runs = new RunRepo(d.pool);
@@ -51,7 +56,7 @@ export async function executeRun(d: ExecutorDeps, runId: string, opts: ExecOptio
     const traceparent = opts.traceparent ?? run.traceparent ?? undefined;
     const store = { runId, worker: d.owner, ...(traceparent ? { traceId: traceIdFromTraceparent(traceparent)! } : {}) };
     return await runContext.run(store, () =>
-      withSpan("rca.run", { "run.id": runId, "run.fence": keeper.lease.fence, "run.attempt": run.attempts, "worker.id": d.owner }, () => execute(d, runs, keeper, run, opts), contextFromTraceparent(traceparent)),
+      withSpan(`${run.agent}.run`, { "run.id": runId, "run.fence": keeper.lease.fence, "run.attempt": run.attempts, "worker.id": d.owner }, () => execute(d, runs, keeper, run, opts), contextFromTraceparent(traceparent)),
     );
   } finally {
     keeper.stop();
@@ -70,8 +75,12 @@ async function execute(d: ExecutorDeps, runs: RunRepo, keeper: LeaseKeeper, run:
 
   try {
     log("run 开始", { fence: lease.fence, attempt: run.attempts });
-    if (run.attempts === 1) await emit({ runId, type: "run.started", payload: { agent: run.agent, ...(run.traceId ? { traceId: run.traceId } : {}) } });
+    // Copilot 恢复后 attempts 会清零重来，"开始"事件只在第一段发
+    const firstSegment = run.agent !== "copilot" || ((await new CopilotSessionRepo(d.pool).get(runId))?.segments ?? 0) === 0;
+    if (run.attempts === 1 && firstSegment) await emit({ runId, type: "run.started", payload: { agent: run.agent, ...(run.traceId ? { traceId: run.traceId } : {}) } });
     await audit.write(runId, d.owner, "run.lease_acquired", { fence: lease.fence, attempt: run.attempts });
+
+    if (run.agent === "copilot") return await executeCopilot(d, runs, keeper, run, { emit, coalescer, tracing, audit, signal, log });
 
     const { port, reportedAt } = await d.portFor(run);
     const registry = new ToolRegistry();
@@ -134,4 +143,62 @@ async function execute(d: ExecutorDeps, runs: RunRepo, keeper: LeaseKeeper, run:
     }
     return "FAILED";
   }
+}
+
+interface ExecCtx {
+  emit: (e: RunEventDraft) => Promise<void>;
+  coalescer: CoalescingEmitter;
+  tracing: RunTracing;
+  audit: AuditLog;
+  signal: AbortSignal;
+  log: (msg: string, extra?: Record<string, unknown>) => void;
+}
+
+// Copilot（plan-phase2.md M11）：带着上次收到的回复从 checkpoint 继续；停在 interrupt 就落库"停车"，跑完写结果
+async function executeCopilot(d: ExecutorDeps, runs: RunRepo, keeper: LeaseKeeper, run: RunRow, c: ExecCtx): Promise<ExecOutcome> {
+  const lease = keeper.lease;
+  const runId = run.runId;
+  const sessions = new CopilotSessionRepo(d.pool);
+  const ports = d.copilotFor?.(run) ?? null;
+  if (!ports) throw new Error("没有配置真实底座（AGENT_ADAPTER_URL），Copilot 不可用");
+  const session = await sessions.get(runId);
+  if (!session) throw new Error(`Copilot 会话 ${runId} 不存在`);
+  const input = CopilotRunInput.parse(run.input);
+  const recordAudit = c.audit.toolRecorder(d.owner);
+  const graph = compileCopilotGraph(
+    {
+      model: c.tracing.wrapModel(d.modelFor(run)),
+      config: ports.config,
+      commands: ports.commands,
+      evidence: new PgEvidenceStore(d.pool),
+      results: new PgResultStore(d.pool),
+      breakers: d.breakers,
+      emit: c.emit,
+      record: async (r) => {
+        c.tracing.recordTool(r);
+        await recordAudit(r);
+      },
+    },
+    { checkpointer: createFencedSaver(d.pool, lease) },
+  );
+  const { state, interrupt } = await runCopilot(graph, { runId, input, ...(session.resume ? { resume: session.resume } : {}), signal: c.signal });
+  await c.coalescer.flush();
+  c.tracing.endNode();
+
+  if (interrupt) {
+    if (!(await sessions.park(lease, interrupt))) return "LOST";
+    await c.emit({ runId, type: "copilot.waiting", payload: interrupt });
+    await c.coalescer.flush();
+    c.log("Copilot 等待回复", { kind: interrupt.kind });
+    return "PARKED";
+  }
+  const result = state.result;
+  if (!result) throw new Error("Copilot 图结束但没有结果");
+  await sessions.saveResult(runId, result);
+  const durationMs = Date.now() - Date.parse(run.createdAt);
+  if (!(await runs.finish(lease, "DONE", { stats: { steps: state.steps, modelRounds: state.rounds, durationMs } }))) return "LOST";
+  await c.emit({ runId, type: "copilot.completed", payload: { result, durationMs } });
+  await c.coalescer.flush();
+  c.log("Copilot 完成", { outcome: result.outcome });
+  return "DONE";
 }

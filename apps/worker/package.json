@@ -21,6 +21,7 @@
     "@langchain/langgraph-checkpoint-postgres": "1.1.4",
     "@marketpilot/adapter-big-market": "workspace:*",
     "@marketpilot/adapter-fake": "workspace:*",
+    "@marketpilot/agents-copilot": "workspace:*",
     "@marketpilot/agents-rca": "workspace:*",
     "@marketpilot/contracts": "workspace:*",
     "@marketpilot/harness": "workspace:*",

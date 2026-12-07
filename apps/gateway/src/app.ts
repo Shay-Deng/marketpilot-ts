@@ -34,6 +34,7 @@ import {
 import type { DeepHealth } from "./deep-health.js";
 import type { EventHub } from "./event-hub.js";
 import { registerFeedback } from "./feedback.js";
+import { registerCopilot } from "./copilot.js";
 import { type RealBaseDeps, registerRealBase } from "./real-base.js";
 
 // gateway（design.md §接入层、§SSE 事件类型；plan.md M7 / M8）
@@ -68,12 +69,15 @@ export interface GatewayDeps {
   isReady?: () => boolean;
   // 真实底座（Java agent-adapter）；没配置时只能用仿真底座
   realBase?: RealBaseDeps | null;
+  // 活动配置 Copilot 开关（还要求接了真实底座）
+  copilotEnabled?: boolean;
   // 深度健康检查（底座、模型密钥、worker），给站外巡检用
   deepProbe?: () => Promise<DeepHealth>;
 }
 
 const TERMINAL_EVENTS = new Set([
   "run.completed",
+  "copilot.completed",
   "run.failed",
   "run.cancelled",
 ]);
@@ -237,6 +241,15 @@ export function buildApp(d: GatewayDeps): FastifyInstance {
     pool: d.pool,
     runs,
     base: d.realBase ?? null,
+    fail,
+    rateLimited,
+  });
+  registerCopilot(app, {
+    pool: d.pool,
+    runs,
+    queue,
+    ledger: d.ledger,
+    base: d.copilotEnabled && d.realBase ? d.realBase : null,
     fail,
     rateLimited,
   });

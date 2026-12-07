@@ -4,7 +4,7 @@ import { InMemoryCopilotPort, stableStringify } from "../src/index.js";
 import { CATALOG, goodDraft } from "./fixtures/drafts.js";
 
 const actor = { userId: "ops", runId: "r1", stepId: "s1" };
-const cmd = (type: string, payload: Record<string, string>, extra: Partial<CommandEnvelope<unknown>> = {}): CommandEnvelope<Record<string, string>> => ({
+const cmd = (type: string, payload: Record<string, string>, extra: Partial<Omit<CommandEnvelope<unknown>, "payload">> = {}): CommandEnvelope<Record<string, string>> => ({
   type,
   payload,
   idempotencyKey: `k-${type}-${stableStringify(payload).length}`,

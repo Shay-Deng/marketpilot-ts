@@ -178,6 +178,8 @@ services:
       AGENT_ADAPTER_URL: http://agent-adapter:8099
       AGENT_ADAPTER_TOKEN: ${AGENT_ADAPTER_TOKEN}
       AGENT_TICKET_SECRET: ${AGENT_TICKET_SECRET}
+      # 活动配置 Copilot（plan-phase2.md M11）：只在接了真实底座时有意义
+      COPILOT_ENABLED: ${COPILOT_ENABLED:-true}
       # 登录 cookie 对子域名生效；演示页顶栏放底座子站点的链接
       COOKIE_DOMAIN: ${SHOWCASE_HOST:?在 .env 里设置 SHOWCASE_HOST（主站主机名，例如 demo.example.com）}
       RAFFLE_URL: ${SHOWCASE_SCHEME:-https}://raffle.${SHOWCASE_HOST}${SHOWCASE_PORT:-}

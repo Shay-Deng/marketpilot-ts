@@ -83,7 +83,8 @@ export class RunRepo {
   }
 
   async listRecent(limit = 20): Promise<RunRow[]> {
-    const r = await this.pool.query("SELECT * FROM agent_run ORDER BY created_at DESC LIMIT $1", [limit]);
+    // 排查台只列 RCA 的 run；Copilot 的会话由 CopilotSessionRepo 列
+    const r = await this.pool.query("SELECT * FROM agent_run WHERE agent = 'rca' ORDER BY created_at DESC LIMIT $1", [limit]);
     return r.rows.map(toRun);
   }
 
@@ -131,7 +132,7 @@ export class RunRepo {
 
   async cancel(runId: string): Promise<boolean> {
     const r = await this.pool.query(
-      "UPDATE agent_run SET status = 'CANCELLED', finished_at = now(), updated_at = now() WHERE run_id = $1 AND status IN ('QUEUED', 'RUNNING')",
+      "UPDATE agent_run SET status = 'CANCELLED', finished_at = now(), updated_at = now() WHERE run_id = $1 AND status IN ('QUEUED', 'RUNNING', 'WAITING_INPUT', 'WAITING_APPROVAL')",
       [runId],
     );
     return (r.rowCount ?? 0) > 0;

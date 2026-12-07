@@ -91,6 +91,7 @@ const app = buildApp({
   modelName: models.name,
   isReady: () => ready,
   realBase,
+  copilotEnabled: env["COPILOT_ENABLED"] === "true",
   deepProbe,
   config: {
     inviteCodes,

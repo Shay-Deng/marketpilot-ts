@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AgentAdapterClient, createBigMarketReadPort } from "@marketpilot/adapter-big-market";
+import { AgentAdapterClient, BigMarketCommandPort, BigMarketCopilotPort, createBigMarketReadPort } from "@marketpilot/adapter-big-market";
 import { FakeReadPort, loadOntologyYaml } from "@marketpilot/adapter-fake";
 import { BreakerRegistry } from "@marketpilot/harness";
 import { loadOntology } from "@marketpilot/operators";
@@ -45,6 +45,8 @@ await queue.ensureGroup();
 // 真实底座：配置了 AGENT_ADAPTER_URL 才启用；没带数据集的 run 走它
 const adapter = AgentAdapterClient.fromEnv(env);
 const bigMarketPort = adapter ? createBigMarketReadPort(adapter) : null;
+// Copilot 只接真实底座：读配置走 agent-adapter，写配置走命令网关（验票 + 幂等）
+const copilotPorts = adapter ? { config: new BigMarketCopilotPort(adapter), commands: new BigMarketCommandPort(adapter) } : null;
 
 const ledger = ModelLedger.fromEnv(pool, env);
 const models = createModelFactory(env, ledger);
@@ -53,7 +55,8 @@ const deps: ExecutorDeps = {
   owner,
   ontology: loadOntology(loadOntologyYaml()),
   breakers: new BreakerRegistry(),
-  modelFor: (run) => models.modelFor(run.runId),
+  modelFor: (run) => models.modelFor(run.runId, run.agent),
+  copilotFor: () => copilotPorts,
   portFor: async (run) => {
     if (!run.datasetId) {
       if (!bigMarketPort) throw new Error("没有配置真实底座（AGENT_ADAPTER_URL），只能排查仿真数据集");

@@ -138,6 +138,36 @@ const MIGRATIONS: { id: number; name: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS action_approval_run_idx ON action_approval (run_id, at);
     `,
   },
+  {
+    id: 4,
+    name: "copilot sessions",
+    sql: `
+      -- Copilot 会话（plan-phase2.md M11）：run 停在反问 / 审批时，等待的内容和收到的回复放这里；
+      -- 图的状态本身在 checkpoint 里，这张表只管"停在哪、拿什么恢复、最后结果"
+      CREATE TABLE IF NOT EXISTS copilot_session (
+        run_id      text PRIMARY KEY REFERENCES agent_run(run_id) ON DELETE CASCADE,
+        request     text NOT NULL,
+        pending     jsonb,
+        resume      jsonb,
+        result      jsonb,
+        segments    int NOT NULL DEFAULT 0,
+        updated_at  timestamptz NOT NULL DEFAULT now()
+      );
+      -- 审批人每次决定留痕（批准 / 驳回 / 要求修改），票据只记 id
+      CREATE TABLE IF NOT EXISTS copilot_decision (
+        id              bigserial PRIMARY KEY,
+        run_id          text NOT NULL REFERENCES agent_run(run_id) ON DELETE CASCADE,
+        kind            text NOT NULL,
+        decision        text,
+        approver        text,
+        idempotency_key text,
+        ticket_id       text,
+        detail          jsonb,
+        at              timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS copilot_decision_run_idx ON copilot_decision (run_id, at);
+    `,
+  },
 ];
 
 export async function migrate(pool: pg.Pool): Promise<number[]> {
