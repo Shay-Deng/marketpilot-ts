@@ -18,7 +18,7 @@ export type RunStatus = z.infer<typeof RunStatus>;
 
 export const TERMINAL_RUN_STATUSES: readonly RunStatus[] = ["DONE", "FAILED", "CANCELLED"];
 
-export const AgentName = z.enum(["rca", "copilot"]);
+export const AgentName = z.enum(["rca", "copilot", "faq"]);
 export type AgentName = z.infer<typeof AgentName>;
 
 // 提交 run：提交和订阅分开，POST /runs 立即返回 runId
@@ -39,6 +39,8 @@ export const SubmitRunRequest = z.object({
     drawAt: IsoDateTime.optional(),
     // 用户在页面上看到的这次抽奖的奖品：连抽时用来从相邻几笔里挑准是哪一笔
     drawAwardId: Id.optional(),
+    // 舆情突发触发的排查（design §不重复触发）：run 失败时按它释放抢占，下次触发可以重建
+    incidentKey: z.string().min(8).max(80).optional(),
   }),
   // 仿真底座的数据集 id（plan.md §3 #18），只在接仿真底座时使用
   datasetId: Id.optional(),

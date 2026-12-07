@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { Id, IsoDateTime } from "./common.js";
 import { CopilotInterrupt, CopilotResult } from "./copilot.js";
+import { FaqReport } from "./knowledge.js";
 import { RcaReport } from "./rca-report.js";
 import { ToolErrorCode } from "./tool-result.js";
 
@@ -78,6 +79,13 @@ export const CopilotCompletedEvent = z.object({
   payload: z.object({ result: CopilotResult, durationMs: z.number() }),
 });
 
+// 规则答疑结束（plan-phase2.md M14）：faq run 的报告
+export const FaqCompletedEvent = z.object({
+  ...base,
+  type: z.literal("faq.completed"),
+  payload: z.object({ report: FaqReport, durationMs: z.number() }),
+});
+
 export const RunEvent = z.discriminatedUnion("type", [
   RunStartedEvent,
   StepStartedEvent,
@@ -91,6 +99,7 @@ export const RunEvent = z.discriminatedUnion("type", [
   RunCancelledEvent,
   CopilotWaitingEvent,
   CopilotCompletedEvent,
+  FaqCompletedEvent,
 ]);
 export type RunEvent = z.infer<typeof RunEvent>;
 export type RunEventType = RunEvent["type"];
