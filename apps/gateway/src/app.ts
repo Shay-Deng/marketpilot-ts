@@ -36,6 +36,7 @@ import type { EventHub } from "./event-hub.js";
 import { registerFeedback } from "./feedback.js";
 import { registerCopilot } from "./copilot.js";
 import { type RealBaseDeps, registerRealBase } from "./real-base.js";
+import { registerRiskPlatform } from "./risk-platform.js";
 
 // gateway（design.md §接入层、§SSE 事件类型；plan.md M7 / M8）
 // 提交和订阅分开：POST /runs 立即返回 runId；GET /runs/:id/events 订阅 SSE，支持 Last-Event-ID 续传
@@ -244,6 +245,7 @@ export function buildApp(d: GatewayDeps): FastifyInstance {
     fail,
     rateLimited,
   });
+  registerRiskPlatform(app, { base: d.realBase ?? null, fail, rateLimited });
   registerCopilot(app, {
     pool: d.pool,
     runs,

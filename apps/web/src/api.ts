@@ -198,6 +198,85 @@ export interface ManagedActivityRow {
   createdAt: string;
 }
 
+// ---------- 风控中台（mock）与行为剧本 R1–R5 ----------
+
+export interface RiskScenario {
+  id: string;
+  title: string;
+  how: string;
+  expected: string;
+}
+
+export interface RiskStatus {
+  configured: boolean;
+  scenarios: RiskScenario[];
+  latestSeq?: number;
+  dataAsOf?: string;
+  error?: string;
+}
+
+export interface RiskInjected {
+  scenario: string;
+  title: string;
+  seed: number;
+  targetUserId: string;
+  activityId: string;
+  ticketText: string;
+  expected: { verdict: string };
+  reportedAt: string;
+  notes: {
+    batch?: string[];
+    labeled?: number;
+    missed?: string[];
+    falsePositives?: string[];
+    gangId?: string;
+    planId?: string;
+    change?: string;
+    strategyVersion?: string;
+    draws?: { total: number; highValue: number; batchDraws: number; batchHighValue: number; users: number };
+    changeSeq?: { from: number; to: number };
+    [k: string]: unknown;
+  };
+}
+
+export interface RiskChange {
+  seq: number;
+  subjectType: string;
+  subjectValue: string;
+  scene: string;
+  op: "UPSERT" | "EXPIRE" | "REVOKE";
+  riskLevel: string;
+  riskLabels: string[];
+  gangId: string | null;
+  status: string;
+  expireAt: string | null;
+  version: number;
+  changedAt: string;
+}
+
+export interface RiskChangePage {
+  changes: RiskChange[];
+  nextSeq: number;
+  latestSeq: number;
+  dataAsOf: string;
+}
+
+export interface RiskProfile {
+  subjectType: string;
+  subjectValue: string;
+  riskScore: number;
+  riskLevel: string;
+  suggestion: string;
+  riskLabels: string[];
+  hitReasons: { code: string; desc: string; weight: number; evidence: Record<string, unknown> }[];
+  gangId: string | null;
+  gangSize: number | null;
+  strategyVersion: string | null;
+  expireAt: string | null;
+  status: string;
+  version: number;
+}
+
 const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
 
 export const api = {
@@ -236,6 +315,11 @@ export const api = {
   copilotReject: (id: string, approver: string, reason: string) => req<unknown>(`/copilot/runs/${id}/reject`, post({ approver, ...(reason.trim() ? { reason: reason.trim() } : {}) })),
   copilotRevise: (id: string, approver: string, feedback: string) => req<unknown>(`/copilot/runs/${id}/revise`, post({ approver, feedback })),
   copilotActivities: () => req<ManagedActivityRow[]>("/copilot/activities"),
+  riskStatus: () => req<RiskStatus>("/risk/status"),
+  riskInject: (scenario: string) => req<RiskInjected>("/risk/inject", post({ scenario })),
+  riskChanges: (sinceSeq: number, limit = 200) => req<RiskChangePage>(`/risk/changes?sinceSeq=${sinceSeq}&limit=${limit}`),
+  riskProfile: (subjectType: string, subjectValue: string) => req<RiskProfile>(`/risk/profiles?${new URLSearchParams({ subjectType, subjectValue }).toString()}`),
+  riskMock: (op: "revoke" | "expire", subjectType: string, subjectValue: string) => req<{ op: string; seq: number }>(`/risk/mock/${op}`, post({ subjectType, subjectValue })),
 };
 
 // 订阅 Copilot 会话事件：停在反问 / 审批时不关，回复后图接着跑、事件接着推；结束才关

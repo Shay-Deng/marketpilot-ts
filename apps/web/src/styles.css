@@ -569,3 +569,13 @@ tr.clickable:hover {
 .copilot .warnings { margin: 6px 0; padding-left: 18px; font-size: 13px; }
 .copilot tr.clickable { cursor: pointer; }
 .copilot tr.clickable:hover { background: rgba(127, 127, 127, 0.08); }
+
+/* 风控研判（M12） */
+.risk .facts { margin: 8px 0; padding-left: 18px; line-height: 1.7; }
+.risk table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+.risk th, .risk td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line, #e5e7eb); vertical-align: top; }
+.risk td.labels { font-family: ui-monospace, monospace; font-size: 12px; }
+.risk td.actions { white-space: nowrap; }
+.risk td.actions .link { margin-right: 6px; }
+.risk .profile { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line, #e5e7eb); border-radius: 8px; }
+.risk .profile h4 { margin: 0 0 6px; font-size: 14px; }
