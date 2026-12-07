@@ -76,7 +76,8 @@ IFS='|' read -r fence_after status verdict <<<"$(sql "select fence, status, repo
 taker=""
 for id in $(docker ps -q --filter name=marketpilot-worker); do
   n=$(docker inspect -f '{{.Name}}' "$id" | tr -d /)
-  [ "$n" != "$victim" ] && docker logs "$id" 2>&1 | grep -q "$run" && taker="$n"
+  # 不用 grep -q：它找到就退出，日志大时 docker logs 收到 SIGPIPE，pipefail 下整条管道算失败
+  [ "$n" != "$victim" ] && docker logs "$id" 2>&1 | grep -F "$run" >/dev/null && taker="$n"
 done
 [ "$fence_after" -gt "$fence_before" ] && [ -n "$taker" ] && ok "被 $taker 接手，fence $fence_before → $fence_after，结论 $verdict" || fail "没有被其他 worker 接手（taker=$taker，fence $fence_before → $fence_after）"
 
