@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id, IsoDateTime } from "./common.js";
+import { CopilotInterrupt, CopilotResult } from "./copilot.js";
 import { RcaReport } from "./rca-report.js";
 import { ToolErrorCode } from "./tool-result.js";
 
@@ -65,6 +66,18 @@ export const RunCancelledEvent = z.object({
   payload: z.object({ reason: z.string().optional() }),
 });
 
+// Copilot：图停下来等人（反问或审批）；Copilot 结束（plan-phase2.md M11）。RCA 不用这两种
+export const CopilotWaitingEvent = z.object({
+  ...base,
+  type: z.literal("copilot.waiting"),
+  payload: CopilotInterrupt,
+});
+export const CopilotCompletedEvent = z.object({
+  ...base,
+  type: z.literal("copilot.completed"),
+  payload: z.object({ result: CopilotResult, durationMs: z.number() }),
+});
+
 export const RunEvent = z.discriminatedUnion("type", [
   RunStartedEvent,
   StepStartedEvent,
@@ -76,6 +89,8 @@ export const RunEvent = z.discriminatedUnion("type", [
   RunCompletedEvent,
   RunFailedEvent,
   RunCancelledEvent,
+  CopilotWaitingEvent,
+  CopilotCompletedEvent,
 ]);
 export type RunEvent = z.infer<typeof RunEvent>;
 export type RunEventType = RunEvent["type"];

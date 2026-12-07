@@ -27,8 +27,9 @@ export class BigMarketCommandPort implements MarketingCommandPort {
   }
 
   async execute<P>(command: CommandEnvelope<P>): Promise<BigMarketCommandResult> {
-    // Java 侧最多等 8 秒回读发奖结果，超时放宽到 20 秒
-    const raw = await this.client.request("POST", "/agent/v1/commands", command, 20_000);
+    // Java 侧最多等 8 秒回读发奖结果，超时放宽到 20 秒；新建活动要等底座装配（最多 15 秒）再回读，放宽到 45 秒
+    const timeout = command.type === "SUBMIT_STRATEGY_CONFIG" && !command.dryRun ? 45_000 : 20_000;
+    const raw = await this.client.request("POST", "/agent/v1/commands", command, timeout);
     return toResult(CommandResultBody.parse(raw));
   }
 

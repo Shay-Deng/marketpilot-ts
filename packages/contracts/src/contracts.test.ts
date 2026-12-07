@@ -225,7 +225,7 @@ const cases: { name: string; schema: z.ZodType; valid: unknown; invalid: unknown
     name: "SubmitRunRequest",
     schema: SubmitRunRequest,
     valid: { agent: "rca", idempotencyKey: "idem-12345", input: { ticketText: "用户 u1 说抽中了没到账" } },
-    invalid: { agent: "copilot", idempotencyKey: "idem-12345", input: { ticketText: "x" } },
+    invalid: { agent: "risk", idempotencyKey: "idem-12345", input: { ticketText: "x" } },
   },
   {
     name: "RunEvent",

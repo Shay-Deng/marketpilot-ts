@@ -25,3 +25,11 @@ export {
   type StageOneResult,
   type TreeOutcome,
 } from "./copilot/raffle-sim.js";
+export {
+  BigMarketCopilotPort,
+  InMemoryCopilotPort,
+  prepareAddStockWith,
+  prepareExtendEndWith,
+  prepareSubmitWith,
+  stableStringify,
+} from "./copilot/port.js";

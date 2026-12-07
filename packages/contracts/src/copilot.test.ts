@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AddStockPayload,
+  CopilotResume,
   CampaignSpec,
   ExtendEndPayload,
   SimulationReport,
@@ -68,10 +69,20 @@ describe("Copilot 契约", () => {
     expect(CampaignSpec.safeParse({ ...spec, budgetFen: 0 }).success).toBe(false);
   });
 
-  it("命令 payload：新建活动时 activityId 为 null；补库存必须是正数", () => {
-    expect(SubmitStrategyConfigPayload.safeParse({ activityId: null, draft }).success).toBe(true);
-    expect(AddStockPayload.safeParse({ activityId: "100301", awardId: 104, add: 0 }).success).toBe(false);
-    expect(ExtendEndPayload.safeParse({ activityId: "100301", newEndAt: "2026-12-01T00:00:00Z" }).success).toBe(true);
+  it("命令 payload 是平铺的字符串：新建活动必须是 NEW；补库存、延期带当前配置哈希", () => {
+    const h = "a".repeat(64);
+    expect(SubmitStrategyConfigPayload.safeParse({ rows: "{}", extras: "{}", expectedConfigHash: "NEW" }).success).toBe(true);
+    expect(SubmitStrategyConfigPayload.safeParse({ rows: "{}", extras: "{}", expectedConfigHash: h }).success).toBe(false);
+    expect(AddStockPayload.safeParse({ activityId: "900001", awardId: "104", add: "10", expectedConfigHash: h }).success).toBe(true);
+    expect(AddStockPayload.safeParse({ activityId: "900001", awardId: 104, add: "10", expectedConfigHash: h }).success).toBe(false);
+    expect(ExtendEndPayload.safeParse({ activityId: "900001", newEndAt: "2026-12-01 00:00:00", expectedConfigHash: h }).success).toBe(true);
+    expect(ExtendEndPayload.safeParse({ activityId: "900001", newEndAt: "2026-12-01T00:00:00Z", expectedConfigHash: h }).success).toBe(false);
+  });
+
+  it("Copilot 的反问 / 审批回复", () => {
+    expect(CopilotResume.safeParse({ kind: "ANSWER", text: "预算 5 万" }).success).toBe(true);
+    expect(CopilotResume.safeParse({ kind: "DECISION", decision: "APPROVE", approver: "ops", ticket: "t" }).success).toBe(true);
+    expect(CopilotResume.safeParse({ kind: "DECISION", decision: "MAYBE", approver: "ops" }).success).toBe(false);
   });
 
   it("校验报告和模拟报告的形状", () => {

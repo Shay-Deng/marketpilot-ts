@@ -40,6 +40,8 @@ export interface CommandResult {
   status: CommandStatus;
   idempotencyKey: string;
   message?: string;
+  // 网关回的详情（如 Copilot 提交后的配置哈希、装配回读）
+  detail?: Record<string, unknown>;
 }
 
 // 命令端口：第 1 阶段只有接口声明，没有任何实现

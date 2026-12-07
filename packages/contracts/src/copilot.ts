@@ -223,25 +223,168 @@ export const SimulationReport = z.object({
 export type SimulationReport = z.infer<typeof SimulationReport>;
 
 // ---------- Copilot 的写命令（经命令网关，必须审批） ----------
+// 网关的 payload 是"字段名 → 字符串"的平铺对象，审批票据按它的规范化 JSON 算哈希（和补发共用一套验票逻辑）。
+// 配置行这类嵌套数据先规范化成一个 JSON 字符串放进去
 
-export const COPILOT_COMMAND_TYPES = ["SUBMIT_STRATEGY_CONFIG", "ADD_STOCK", "EXTEND_END"] as const;
+export const COPILOT_COMMAND_TYPES = ["SUBMIT_STRATEGY_CONFIG", "ADD_STOCK", "EXTEND_END", "ROLLBACK_STRATEGY_CONFIG"] as const;
 export const CopilotCommandType = z.enum(COPILOT_COMMAND_TYPES);
+export type CopilotCommandType = z.infer<typeof CopilotCommandType>;
 
-// 提交一份完整配置：activityId 为空表示新建活动
+// 新建活动时 expectedConfigHash 填这个；已有活动填当前配置的内容哈希（plan-phase2.md D3）
+export const NEW_CONFIG_HASH = "NEW";
+
+const DigitString = z.string().regex(/^\d+$/);
+const ConfigHash = z.string().regex(/^(NEW|[0-9a-f]{64})$/);
+
+// 新建活动：rows 是底座配置行（规范化 JSON），extras 是底座表里没有的奖品信息（成本、是否高价值）
 export const SubmitStrategyConfigPayload = z.object({
-  activityId: Id.nullable(),
-  draft: StrategyDraft,
+  rows: z.string().min(2),
+  extras: z.string().min(2),
+  expectedConfigHash: z.literal(NEW_CONFIG_HASH),
 });
 export type SubmitStrategyConfigPayload = z.infer<typeof SubmitStrategyConfigPayload>;
 
 // 补库存：运行中的活动允许（design.md §运行中活动的变更分级）
-export const AddStockPayload = z.object({
-  activityId: Id,
-  awardId: AwardId,
-  add: z.number().int().positive(),
-});
+export const AddStockPayload = z.object({ activityId: DigitString, awardId: DigitString, add: DigitString, expectedConfigHash: ConfigHash });
 export type AddStockPayload = z.infer<typeof AddStockPayload>;
 
-// 延长结束时间：运行中的活动允许
-export const ExtendEndPayload = z.object({ activityId: Id, newEndAt: IsoDateTime });
+// 延长结束时间：运行中的活动允许；newEndAt 是底座的上海时间 yyyy-MM-dd HH:mm:ss
+export const ExtendEndPayload = z.object({
+  activityId: DigitString,
+  newEndAt: z.string().regex(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/),
+  expectedConfigHash: ConfigHash,
+});
 export type ExtendEndPayload = z.infer<typeof ExtendEndPayload>;
+
+// 下线 Copilot 建的活动（回滚）：状态改成 close，配置行保留
+export const RollbackPayload = z.object({ activityId: DigitString, expectedConfigHash: ConfigHash });
+export type RollbackPayload = z.infer<typeof RollbackPayload>;
+
+// ---------- 底座侧的活动配置（经 CopilotConfigPort 读取） ----------
+
+// 装配后的查找表：每个奖品占几格（回读核对）
+export const AssemblySnapshot = z.object({
+  strategyId: z.number().int(),
+  total: z.number().int(),
+  algorithm: z.enum(["O1", "OLOGN"]),
+  cells: z.record(z.string(), z.number().int()),
+});
+export type AssemblySnapshot = z.infer<typeof AssemblySnapshot>;
+
+export const ManagedActivity = z.object({
+  activityId: z.number().int(),
+  strategyId: z.number().int(),
+  state: z.string(),
+  configHash: z.string(),
+  drift: z.string().nullable(),
+  createdBy: z.string(),
+  runId: z.string(),
+  createdAt: z.string(),
+});
+export type ManagedActivity = z.infer<typeof ManagedActivity>;
+
+// 一个已有活动的当前配置（换算成草案）
+export interface ActivityConfigView {
+  activityId: number;
+  strategyId: number;
+  draft: StrategyDraft;
+  configHash: string;
+  // 是否 Copilot 建的；不是的话 Copilot 不能改
+  managed: boolean;
+  state: string;
+  // 现在是否在活动时间内
+  running: boolean;
+}
+
+// 准备好的写命令：payload 就是要发给网关、审批票据要绑定的那一份
+export interface PreparedCommand {
+  type: CopilotCommandType;
+  payload: Record<string, string>;
+  summary: string;
+  activityId: number;
+  // 新建活动时：TS 按底座算法算出的查找表，提交后和底座回读的比对
+  expectedAssembly?: { total: number; cells: Record<string, number> };
+  // 改前 / 改后（审批卡展示）
+  diff: string[];
+}
+
+// Copilot 读写底座配置的端口：Agent 只依赖这个接口，实现在 adapter-big-market（真实底座）和内存版（测试、评测）
+export interface CopilotConfigPort {
+  catalog(): Promise<AwardCatalogEntry[]>;
+  // 成本模拟（design.md §流程 5：大营销抽奖语义在适配层实现）
+  simulate(draft: StrategyDraft, behavior: { participants: number; maxDrawsPerUser: number; avgDrawsPerUser?: number; budgetFen: number }): Promise<SimulationReport>;
+  activity(activityId: number): Promise<ActivityConfigView | null>;
+  prepareSubmit(draft: StrategyDraft): Promise<PreparedCommand>;
+  prepareAddStock(view: ActivityConfigView, awardId: number, add: number): Promise<PreparedCommand>;
+  prepareExtendEnd(view: ActivityConfigView, newEndAt: string): Promise<PreparedCommand>;
+  assembly(strategyId: number): Promise<AssemblySnapshot | null>;
+}
+
+// ---------- Copilot run ----------
+
+export const CopilotRunInput = z.object({
+  // 运营的原话
+  request: z.string().min(1).max(2000),
+});
+export type CopilotRunInput = z.infer<typeof CopilotRunInput>;
+
+// 需求抽取的结果（模型填）：意图 + 新建活动的需求 / 已有活动的改动
+export const COPILOT_INTENTS = ["CREATE", "ADD_STOCK", "EXTEND_END", "MODIFY_RUNNING", "UNSUPPORTED"] as const;
+export const CopilotIntent = z.enum(COPILOT_INTENTS);
+export type CopilotIntent = z.infer<typeof CopilotIntent>;
+
+// 审批卡（design.md §流程 7）：展示 diff + 校验报告 + 模拟结果
+export const CopilotApprovalCard = z.object({
+  commandType: CopilotCommandType,
+  summary: z.string(),
+  idempotencyKey: z.string(),
+  payload: z.record(z.string(), z.string()),
+  diff: z.array(z.string()),
+  warnings: z.array(ValidationIssue),
+  simulation: SimulationReport.nullable(),
+  dryRun: z.object({ status: z.string(), message: z.string() }),
+});
+export type CopilotApprovalCard = z.infer<typeof CopilotApprovalCard>;
+
+// 图停下来等人：反问（缺关键字段，最多 2 轮）或审批
+export const CopilotInterrupt = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("QUESTION"), round: z.number().int(), missing: z.array(z.string()), questions: z.array(z.string()) }),
+  z.object({ kind: z.literal("APPROVAL"), card: CopilotApprovalCard }),
+]);
+export type CopilotInterrupt = z.infer<typeof CopilotInterrupt>;
+
+// 人给的回复：回答反问，或审批决定（票据由 gateway 签发，绑定审批卡里的 payload）
+export const CopilotResume = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("ANSWER"), text: z.string().min(1).max(1000) }),
+  z.object({
+    kind: z.literal("DECISION"),
+    decision: z.enum(["APPROVE", "REJECT", "REVISE"]),
+    approver: z.string().min(1).max(32),
+    ticket: z.string().min(1).optional(),
+    // 驳回原因，或者"改参数"的修改意见
+    feedback: z.string().max(500).optional(),
+  }),
+]);
+export type CopilotResume = z.infer<typeof CopilotResume>;
+
+export const COPILOT_OUTCOMES = ["APPLIED", "NEEDS_HUMAN", "REJECTED", "REFUSED", "FAILED"] as const;
+export const CopilotOutcome = z.enum(COPILOT_OUTCOMES);
+export type CopilotOutcome = z.infer<typeof CopilotOutcome>;
+
+export const CopilotResult = z.object({
+  outcome: CopilotOutcome,
+  // 给运营看的一句话
+  message: z.string(),
+  intent: CopilotIntent.nullable(),
+  spec: CampaignSpec.nullable(),
+  draft: StrategyDraft.nullable(),
+  validation: ValidationReport.nullable(),
+  simulation: SimulationReport.nullable(),
+  rounds: z.number().int(),
+  command: z
+    .object({ type: CopilotCommandType, status: z.string(), message: z.string(), activityId: z.number().int().nullable() })
+    .nullable(),
+  // 提交后回读：查找表和 TS 预期是否一致（design.md §流程 8：只有网关成功且回读一致才算已生效）
+  readback: z.object({ consistent: z.boolean(), diffs: z.array(z.string()) }).nullable(),
+});
+export type CopilotResult = z.infer<typeof CopilotResult>;

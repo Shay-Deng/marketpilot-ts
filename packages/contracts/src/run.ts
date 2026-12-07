@@ -6,6 +6,8 @@ export const RUN_STATUSES = [
   "QUEUED",
   "RUNNING",
   "WAITING_APPROVAL",
+  // Copilot 反问运营、等回答（plan-phase2.md M11）
+  "WAITING_INPUT",
   "BLOCKED",
   "DONE",
   "FAILED",
@@ -16,7 +18,7 @@ export type RunStatus = z.infer<typeof RunStatus>;
 
 export const TERMINAL_RUN_STATUSES: readonly RunStatus[] = ["DONE", "FAILED", "CANCELLED"];
 
-export const AgentName = z.enum(["rca"]);
+export const AgentName = z.enum(["rca", "copilot"]);
 export type AgentName = z.infer<typeof AgentName>;
 
 // 提交 run：提交和订阅分开，POST /runs 立即返回 runId
