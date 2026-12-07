@@ -31,6 +31,25 @@ const TAB_LABEL: Record<Tab, string> = {
   eval: "评测结果",
 };
 
+// 页头副标题：说明这一页给谁用、做什么
+const TAB_DESC: Record<Tab, string> = {
+  demo: "注入故障 → 客服工单 → Agent 取证排查 → 引用证据的报告与补发审批",
+  risk: "行为剧本 → 告警唤醒研判 → 代码校验结论 → 批次处置审批",
+  opinion: "文本流三级分类、按分钟计数、突发告警；判定全由代码算，模型只看长尾",
+  copilot: "一句话描述需求，方案经校验、模拟、试执行，人工批准后写进底座",
+  kb: "活动规则、代码摘要、历史案例：三路召回 + RRF 融合 + 精排",
+  ops: "按活动、用户、时间窗口统计底座的抽奖结果（ES）",
+  history: "最近的排查记录，点开回放过程",
+  eval: "上线门禁：准确率、引用、P0 否决项",
+};
+
+// 侧栏分组
+const NAV_GROUPS: { label: string; tabs: Tab[] }[] = [
+  { label: "排查与研判", tabs: ["demo", "risk", "opinion"] },
+  { label: "运营", tabs: ["copilot", "kb", "ops"] },
+  { label: "记录", tabs: ["history", "eval"] },
+];
+
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [tab, setTab] = useState<Tab>("demo");
@@ -53,21 +72,30 @@ export function App() {
     <div className="app">
       <header className="top">
         <div className="brand">
-          <strong>MarketPilot</strong>
-          <span className="muted">抽奖链路根因排查 Agent</span>
+          <span className="brand-mark" aria-hidden="true" />
+          <span className="brand-text">
+            <strong>MarketPilot</strong>
+            <span className="muted">抽奖链路根因排查 Agent</span>
+          </span>
         </div>
         <nav>
-          {(["demo", "risk", "opinion", "copilot", "kb", "ops", "history", "eval"] as Tab[]).map((t) => (
-            <button
-              key={t}
-              className={tab === t ? "active" : ""}
-              onClick={() => setTab(t)}
-            >
-              {TAB_LABEL[t]}
-            </button>
+          {NAV_GROUPS.map((g) => (
+            <div key={g.label} className="nav-group">
+              <div className="nav-label">{g.label}</div>
+              {g.tabs.map((t) => (
+                <button
+                  key={t}
+                  className={tab === t ? "active" : ""}
+                  onClick={() => setTab(t)}
+                >
+                  {TAB_LABEL[t]}
+                </button>
+              ))}
+            </div>
           ))}
         </nav>
         <span className="showcase">
+          {me.showcase?.raffle && <span className="nav-label">底座</span>}
           {me.showcase?.raffle && (
             <a href={me.showcase.raffle} target="_blank" rel="noopener">
               底座抽奖页
@@ -89,9 +117,16 @@ export function App() {
             </a>
           )}
         </span>
-        <span className="model">模型 {me.model}</span>
+        <span className="model">
+          <span className="live-dot" aria-hidden="true" />
+          模型 {me.model}
+        </span>
       </header>
       <main>
+        <div className="page-head">
+          <h1>{TAB_LABEL[tab]}</h1>
+          <span className="muted">{TAB_DESC[tab]}</span>
+        </div>
         {tab === "demo" ? (
           <Demo />
         ) : tab === "risk" ? (
