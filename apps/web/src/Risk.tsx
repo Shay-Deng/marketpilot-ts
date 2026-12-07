@@ -7,10 +7,11 @@ import {
   type RiskProfile,
   type RiskStatus,
 } from "./api";
+import { type JudgeSeed, RiskJudge } from "./RiskJudge";
 
 // 风控研判（plan-phase2.md M12）：行为剧本 R1–R5 在底座上真实抽奖，同时扮演风控中台写画像和变更流水；
 // 下面的"中台变更流水"就是"从中台系统中读取风控结果"的增量拉取：按 seq 往后拉，撤销和过期也是一条变更。
-// 风控 Agent 的研判在 M16 接上
+// 下面的「③ 风控研判」是 M16 的研判 Agent：告警或手动发起 → 研判过程 → 简报 → 批次审批
 
 const LEVEL_LABEL: Record<string, string> = {
   HIGH: "高",
@@ -40,6 +41,7 @@ export function RiskPage() {
   const [profile, setProfile] = useState<RiskProfile | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [seed, setSeed] = useState<JudgeSeed | null>(null);
 
   useEffect(() => {
     void api
@@ -122,8 +124,12 @@ export function RiskPage() {
           onClick={() =>
             void guard(async () => {
               const before = cursor ?? 0;
+              const t0 = Date.now();
               const r = await api.riskInject(scenario);
               setInjected(r);
+              // 研判时间窗：剧本开始前 10 秒到结束后 30 秒（按本机耗时推算，避开服务器和本机的时钟差）
+              const end = Date.parse(r.reportedAt);
+              setSeed({ activityId: r.activityId, from: new Date(end - (Date.now() - t0) - 10_000).toISOString(), to: new Date(end + 30_000).toISOString(), note: `剧本 ${r.scenario}` });
               setShowAnswer(false);
               setProfile(null);
               await pull(before);
@@ -188,6 +194,8 @@ export function RiskPage() {
         )}
         {err && <p className="err">{err}</p>}
       </section>
+
+      <RiskJudge seed={seed} />
 
       <section className="card">
         <h3>从中台系统中读取风控结果（按 seq 增量）</h3>

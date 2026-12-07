@@ -600,3 +600,13 @@ tr.clickable:hover {
 .opinion input[type="checkbox"] { width: auto; margin: 0 4px 0 0; vertical-align: middle; }
 .opinion td { vertical-align: top; }
 .opinion select { font-size: 12px; padding: 2px; }
+
+/* 风控研判的批次审批卡（M16） */
+.risk .approval { border: 1px solid var(--line, #ddd); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+.risk .members { list-style: none; padding-left: 0; max-height: 260px; overflow: auto; margin: 6px 0; }
+.risk .members li { display: flex; gap: 6px; align-items: baseline; font-size: 13px; }
+.risk tr.active td { background: rgba(80, 120, 255, 0.08); }
+/* 研判详情占满两列；风控台的表格和告警放右列 */
+.risk .judge-detail { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(360px, 2fr) 3fr; gap: 16px; align-items: start; }
+.risk .members code { white-space: nowrap; }
+@media (max-width: 900px) { .risk .judge-detail { grid-template-columns: 1fr; } }
