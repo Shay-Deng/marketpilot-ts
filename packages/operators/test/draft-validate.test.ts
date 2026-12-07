@@ -39,6 +39,29 @@ describe("V1 结构", () => {
 });
 
 describe("V2 概率", () => {
+  it("小数位数超过最小概率时会被底座截断", () => {
+    // 最小 0.03 → 查找表 100 格；0.065 只能占 6 格
+    const r = check((d) => {
+      d.awards = d.awards.slice(0, 3);
+      d.awards[0]!.rate = 0.905;
+      d.awards[1]!.rate = 0.065;
+      d.awards[2]!.rate = 0.03;
+    });
+    const issues = r.issues.filter((i) => i.code === "RATE_TRUNCATED");
+    expect(issues.map((i) => i.path)).toEqual(["awards[0].rate", "awards[1].rate"]);
+    expect(issues[1]!.message).toContain("截成 6%");
+  });
+
+  it("最小概率位数够细时不截断", () => {
+    const r = check((d) => {
+      d.awards[0]!.rate = 0.895;
+      d.awards[1]!.rate = 0.065;
+      d.awards[2]!.rate = 0.035;
+      d.awards[3]!.rate = 0.005;
+    });
+    expect(codes(r.issues, "ERROR")).not.toContain("RATE_TRUNCATED");
+  });
+
   it("概率和不等于 1", () => {
     const r = check((d) => (d.awards[0]!.rate = 0.8));
     expect(codes(r.issues, "ERROR")).toContain("RATE_SUM");
@@ -222,10 +245,18 @@ describe("V6 装配可行性", () => {
     expect(issue?.message).toContain("75%");
   });
 
-  it("精度超过阈值时提示走区间表（O(log n)）", () => {
-    const r = validateDraft(goodDraft(), { ...CTX, rateScale: 100_000 });
-    expect(codes(r.issues, "WARN")).toContain("ALGORITHM_OLOGN");
+  it("最小概率小于 0.001 时底座走区间表（O(log n)），提示会落空", () => {
+    const r = check((d) => {
+      d.awards[0]!.rate = 0.9095;
+      d.awards[3]!.rate = 0.0005;
+    });
+    const issue = r.issues.find((i) => i.code === "ALGORITHM_OLOGN");
+    expect(issue?.severity).toBe("WARN");
+    expect(issue?.message).toContain("100000");
+    expect(r.ok).toBe(true);
   });
+
+
 });
 
 describe("V7 运行中活动", () => {

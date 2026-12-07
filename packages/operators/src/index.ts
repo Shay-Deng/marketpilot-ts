@@ -10,3 +10,4 @@ export * from "./window-count.js";
 export * from "./urgency.js";
 export * from "./draft-validate.js";
 export * from "./cost-distribution.js";
+export * from "./raffle-armory.js";

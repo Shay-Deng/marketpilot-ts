@@ -4,3 +4,24 @@ export { type BigMarketCommandResult, BigMarketCommandPort } from "./command-por
 export { type AdapterHealth, BigMarketOps, type InjectResult, type RaffleOrderPage } from "./ops.js";
 export { createBigMarketReadPort } from "./read-port.js";
 export { canonicalJson, issueTicket, payloadHash, signTicket, type TicketClaims } from "./ticket.js";
+export {
+  type AwardExtras,
+  BaseConfigRows,
+  type BaseConfigIds,
+  baseRowsToDraft,
+  baseTreeId,
+  draftToBaseRows,
+  EMPTY_BLACKLIST_PLACEHOLDER,
+  fromBaseDateTime,
+  toBaseDateTime,
+} from "./copilot/config-rows.js";
+export {
+  averageDraws,
+  type CampaignBehavior,
+  runTree,
+  simulateCampaign,
+  simulateOutcomes,
+  type SimulateOptions,
+  type StageOneResult,
+  type TreeOutcome,
+} from "./copilot/raffle-sim.js";

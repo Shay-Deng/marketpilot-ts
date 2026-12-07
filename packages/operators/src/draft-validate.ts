@@ -8,6 +8,7 @@ import {
   type ValidationReport,
   type ValidationRule,
 } from "@marketpilot/contracts";
+import { buildArmoryTable, O1_THRESHOLD, rateUnits, tableRates } from "./raffle-armory.js";
 
 // 配置 Copilot 的确定性校验 V1–V7（design.md §确定性校验器、§运行中活动的变更分级；plan-phase2.md M10）
 // 全部是纯函数：同一份草案、同一个上下文，结果永远一样。S1（语义评审）由模型做，不在这里
@@ -21,14 +22,10 @@ export interface DraftValidationContext {
   maxDrawsPerUser: number;
   // 底座奖品目录：草案只能从里面选
   catalog: AwardCatalogEntry[];
-  // 装配时查找表的范围值；默认等于概率精度（万分之一 → 10000）
-  rateScale?: number;
   // 运行中的活动：当前线上配置。新建活动时不传
   running?: { current: StrategyDraft } | null;
 }
 
-// 底座装配算法的阈值：范围值不超过它用 O(1) 查找表，超过用 O(log n) 区间表
-const O1_THRESHOLD = 10_000;
 // 底座 strategy_rule.rule_value 是 varchar(256)
 const RULE_VALUE_MAX = 256;
 
@@ -52,7 +49,7 @@ export function validateDraft(input: unknown, ctx: DraftValidationContext): Vali
   checkBudget(draft, ctx, push);
   draft.trees.forEach((t, i) => checkTree(t, i, push));
   checkReferences(draft, ctx, push);
-  checkAssembly(draft, ctx, push);
+  checkAssembly(draft, push);
   if (ctx.running) checkRunningChange(ctx.running.current, draft, push);
   return report(issues);
 }
@@ -78,8 +75,10 @@ function checkUnique(d: StrategyDraft, push: Push) {
 
 // ---------- V2 概率 ----------
 
+const pct = (x: number) => `${Number((x * 100).toFixed(2))}%`;
+
 // 概率换成整数格子（万分之一为 1 格）；不是整数说明精度超了
-function rateUnits(rate: number, scale: number): { units: number; exact: boolean } {
+function exactUnits(rate: number, scale: number): { units: number; exact: boolean } {
   const raw = rate * scale;
   const units = Math.round(raw);
   return { units, exact: Math.abs(raw - units) < 1e-6 };
@@ -88,13 +87,26 @@ function rateUnits(rate: number, scale: number): { units: number; exact: boolean
 function checkRates(d: StrategyDraft, push: Push) {
   let sum = 0;
   d.awards.forEach((a, i) => {
-    const { units, exact } = rateUnits(a.rate, RATE_SCALE);
+    const { units, exact } = exactUnits(a.rate, RATE_SCALE);
     if (!exact) push("V2", "RATE_PRECISION", "ERROR", `awards[${i}].rate`, `奖品 ${a.awardId} 的概率 ${a.rate} 超过万分之一的精度（最多 4 位小数）`);
     sum += units;
   });
   if (sum !== RATE_SCALE) {
     push("V2", "RATE_SUM", "ERROR", "awards", `所有奖品概率之和是 ${sum / RATE_SCALE}，必须正好等于 1`);
   }
+  // 底座按最小概率的位数定查找表大小，比它更细的概率会被截断，配置概率就不再是真实概率
+  const table = buildArmoryTable(d.awards);
+  d.awards.forEach((a, i) => {
+    if ((table.rateRange * rateUnits(a.rate)) % RATE_SCALE === 0) return;
+    push(
+      "V2",
+      "RATE_TRUNCATED",
+      "ERROR",
+      `awards[${i}].rate`,
+      `最小概率决定查找表只有 ${table.rateRange} 格，奖品 ${a.awardId} 的概率 ${a.rate} 会被截成 ${pct((table.cells.get(a.awardId) ?? 0) / table.rateRange)}；` +
+        `所有概率的小数位数不能超过最小概率`,
+    );
+  });
 }
 
 // ---------- V3 预算 ----------
@@ -307,22 +319,30 @@ function checkReferences(d: StrategyDraft, ctx: DraftValidationContext, push: Pu
 
 // ---------- V6 装配可行性 ----------
 
-const pct = (x: number) => `${Number((x * 100).toFixed(2))}%`;
-
-function checkAssembly(d: StrategyDraft, ctx: DraftValidationContext, push: Push) {
-  const range = ctx.rateScale ?? RATE_SCALE;
-  if (range > O1_THRESHOLD) {
-    push("V6", "ALGORITHM_OLOGN", "WARN", "awards", `概率范围值 ${range} 超过 ${O1_THRESHOLD}，底座会改用区间表（O(log n)）抽奖`);
+function checkAssembly(d: StrategyDraft, push: Push) {
+  const table = buildArmoryTable(d.awards);
+  if (table.algorithm === "OLOGN") {
+    push(
+      "V6",
+      "ALGORITHM_OLOGN",
+      "WARN",
+      "awards",
+      `最小概率决定的范围值是 ${table.rateRange}，超过 ${O1_THRESHOLD}，底座会改用区间表（O(log n)）抽奖；` +
+        `区间表有 1/${table.total} 的概率抽不到任何奖品`,
+    );
   }
-  const cells = new Map(d.awards.map((a) => [a.awardId, Math.floor(a.rate * range + 1e-9)]));
   d.awards.forEach((a, i) => {
-    if (cells.get(a.awardId) === 0) push("V6", "TABLE_CELL_ZERO", "ERROR", `awards[${i}].rate`, `奖品 ${a.awardId} 在查找表里占 0 格，永远抽不到`);
+    if (table.cells.get(a.awardId) === 0) {
+      push("V6", "TABLE_CELL_ZERO", "ERROR", `awards[${i}].rate`, `奖品 ${a.awardId} 在查找表里占 0 格，永远抽不到`);
+    }
   });
   // 权重档位单独装配一张表，只含档位里的奖品，按格子数重新归一
+  const byId = new Map(d.awards.map((a) => [a.awardId, a]));
   d.weightTiers.forEach((t, i) => {
-    const total = t.awardIds.reduce((s, id) => s + (cells.get(id) ?? 0), 0);
-    if (total === 0 || total === range) return;
-    const parts = t.awardIds.map((id) => `${id} 实际 ${pct((cells.get(id) ?? 0) / total)}`).join("、");
+    const tier = buildArmoryTable(t.awardIds.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])));
+    if (tier.total === 0 || (tier.total === tier.rateRange && tier.miss === 0)) return;
+    const r = tableRates(tier);
+    const parts = t.awardIds.map((id) => `${id} 实际 ${pct(r.get(id) ?? 0)}`).join("、");
     push("V6", "TIER_RENORMALIZED", "WARN", `weightTiers[${i}]`, `权重档位 ${t.threshold} 次只在这些奖品里按概率比例抽：${parts}`);
   });
 }

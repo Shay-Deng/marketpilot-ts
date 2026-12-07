@@ -46,7 +46,8 @@ describe("Copilot 契约", () => {
     };
     expect(bad((d) => (d.awards[0]!.rate = 1.2))).toBe(false);
     expect(bad((d) => (d.awards[0]!.rate = 0))).toBe(false);
-    expect(bad((d) => (d.trees[0]!.treeId = "x".repeat(33)))).toBe(false);
+    expect(bad((d) => (d.trees[0]!.treeId = "x".repeat(21)))).toBe(false);
+    expect(bad((d) => (d.trees[0]!.treeId = "a-b"))).toBe(false);
     expect(bad((d) => (d.awards[1]!.costFen = { minFen: 10, maxFen: 1 }))).toBe(false);
     expect(bad((d) => (d.awards = []))).toBe(false);
   });

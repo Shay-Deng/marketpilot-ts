@@ -88,9 +88,11 @@ export const DraftTreeEdge = z.object({
 });
 export type DraftTreeEdge = z.infer<typeof DraftTreeEdge>;
 
+// 底座 rule_tree.tree_id 是 varchar(32)，而且全局唯一；写入时会加上 "s{策略号}_" 前缀，所以草案里最多 20 个字符
+export const DraftTreeId = z.string().regex(/^[A-Za-z0-9_]{1,20}$/);
+
 export const DraftTree = z.object({
-  // 底座 rule_tree.tree_id 是 varchar(32)
-  treeId: z.string().min(1).max(32),
+  treeId: DraftTreeId,
   root: TreeNodeType,
   nodes: z.array(DraftTreeNode).min(1),
   edges: z.array(DraftTreeEdge),
@@ -106,7 +108,7 @@ export const DraftAward = z.object({
   // 中奖概率，最多 4 位小数
   rate: z.number().gt(0).max(1),
   // 抽中后走哪棵规则树
-  treeId: z.string().min(1).max(32),
+  treeId: DraftTreeId,
   costFen: CostRangeFen,
   highValue: z.boolean().default(false),
 });
