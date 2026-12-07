@@ -434,7 +434,7 @@ main {
   flex-wrap: wrap;
 }
 
-/* ---------- 排查演示 / 风控研判：左栏设置 + 右栏过程 ---------- */
+/* ---------- 排查演示：左栏设置 + 右栏过程 ---------- */
 .demo {
   display: grid;
   grid-template-columns: 400px minmax(0, 1fr);
@@ -563,15 +563,13 @@ main {
 }
 
 /* ---------- 一次排查：过程 + 报告 ---------- */
-.run,
-.run-grid {
+.run {
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
   gap: 18px;
   align-items: start;
 }
-.run > .card,
-.run-grid > .card {
+.run > .card {
   margin-bottom: 0;
 }
 .pill {
@@ -785,16 +783,12 @@ main {
   border: 1px solid rgba(91, 140, 255, 0.35);
   text-shadow: 0 0 14px currentColor;
 }
-.verdict.ROOT_CAUSE_FOUND,
-.verdict.GANG_REENTRY,
-.verdict.ACQUISITION_FRAUD,
-.verdict.CONFIG_LOOPHOLE {
+.verdict.ROOT_CAUSE_FOUND {
   background: var(--bad-soft);
   color: var(--bad);
   border-color: rgba(255, 107, 107, 0.4);
 }
-.verdict.NO_ISSUE,
-.verdict.ACQUISITION_NORMAL {
+.verdict.NO_ISSUE {
   background: var(--ok-soft);
   color: var(--ok);
   border-color: rgba(61, 214, 140, 0.4);
@@ -876,8 +870,7 @@ main {
   color: var(--text-2);
 }
 .actions li::marker,
-.unknowns li::marker,
-.facts li::marker {
+.unknowns li::marker {
   color: var(--accent);
 }
 .tag {
@@ -1271,99 +1264,6 @@ tr.clickable:hover td {
   color: var(--warn);
 }
 
-/* 风控研判 */
-.risk {
-  grid-auto-flow: row dense;
-  /* 第二行吃掉研判卡多出来的高度，左栏两张卡上下贴紧 */
-  grid-template-rows: auto 1fr;
-}
-/* 研判卡占右列两行，中台增量卡回填到左栏剧本下面 */
-.risk > .setup + .card {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-}
-.risk > .card:last-child {
-  grid-column: 1;
-}
-.risk > .card:last-child:not(.setup) {
-  margin-top: 0;
-}
-.risk > .setup {
-  position: static;
-}
-.risk .facts {
-  margin: 8px 0;
-  padding-left: 18px;
-  line-height: 1.75;
-  color: var(--text-2);
-}
-.risk table {
-  margin-top: 8px;
-}
-.risk td.labels {
-  font-family: var(--mono);
-  font-size: 12px;
-}
-.risk td.actions {
-  white-space: nowrap;
-}
-.risk td.actions .link {
-  margin-right: 6px;
-}
-.risk .profile {
-  margin-top: 14px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--field);
-}
-.risk .profile h4 {
-  margin: 0 0 6px;
-  font-size: 13px;
-  text-transform: none;
-  letter-spacing: 0;
-  color: var(--text);
-}
-.risk .approval {
-  padding: 12px 14px;
-  margin: 10px 0;
-}
-.risk .members {
-  list-style: none;
-  padding: 6px;
-  max-height: 260px;
-  overflow: auto;
-  margin: 6px 0;
-  border: 1px solid var(--line-soft);
-  border-radius: 8px;
-  background: var(--field);
-}
-.risk .members li {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  font-size: 13px;
-  padding: 3px 4px;
-}
-.risk .members code {
-  white-space: nowrap;
-}
-.risk tbody tr {
-  cursor: pointer;
-}
-.risk tr.active td {
-  background: var(--accent-soft);
-  color: #fff;
-}
-.risk tr.active td:first-child {
-  box-shadow: inset 3px 0 0 var(--accent);
-}
-/* 研判详情占满两列 */
-.risk .judge-detail {
-  grid-column: 1 / -1;
-  grid-template-columns: minmax(360px, 2fr) 3fr;
-}
-
 /* 知识库 / 舆情 */
 .kb table {
   margin-top: 8px;
@@ -1480,18 +1380,8 @@ tr.clickable:hover td {
 
 @media (max-width: 1180px) {
   .demo,
-  .run,
-  .run-grid,
-  .risk .judge-detail {
+  .run {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .risk {
-    grid-template-rows: none;
-  }
-  .risk > .setup + .card,
-  .risk > .card:last-child {
-    grid-column: auto;
-    grid-row: auto;
   }
   .setup {
     position: static;

@@ -18,7 +18,6 @@
     "eval:copilot": "tsx packages/eval/src/copilot-cli.ts",
     "eval:kb": "tsx packages/eval/src/kb-cli.ts",
     "eval:opinion": "tsx packages/eval/src/opinion-cli.ts",
-    "eval:risk": "tsx packages/eval/src/risk-cli.ts",
     "dev": "pnpm --parallel --filter @marketpilot/gateway --filter @marketpilot/worker --filter @marketpilot/web run dev",
     "test:int": "pnpm --filter @marketpilot/worker test:takeover && pnpm --filter @marketpilot/gateway test:int"
   },

@@ -11,18 +11,16 @@ import {
 } from "./api";
 import { CopilotPage } from "./Copilot";
 import { OpsPage } from "./Ops";
-import { RiskPage } from "./Risk";
 import { KnowledgePage } from "./Knowledge";
 import { OpinionPage } from "./Opinion";
 import { RunPanel } from "./RunPanel";
 
 // 演示页（plan.md M7）：选场景 → 注入 → 输入工单 → 实时看步骤、工具调用、证据 → 报告；另有评测结果页
 
-type Tab = "demo" | "risk" | "opinion" | "copilot" | "kb" | "ops" | "eval" | "history";
+type Tab = "demo" | "opinion" | "copilot" | "kb" | "ops" | "eval" | "history";
 
 const TAB_LABEL: Record<Tab, string> = {
   demo: "排查演示",
-  risk: "风控研判",
   opinion: "舆情",
   copilot: "活动配置",
   kb: "知识库",
@@ -34,7 +32,6 @@ const TAB_LABEL: Record<Tab, string> = {
 // 页头副标题：说明这一页给谁用、做什么
 const TAB_DESC: Record<Tab, string> = {
   demo: "注入故障 → 客服工单 → Agent 取证排查 → 引用证据的报告与补发审批",
-  risk: "行为剧本 → 告警唤醒研判 → 代码校验结论 → 批次处置审批",
   opinion: "文本流三级分类、按分钟计数、突发告警；判定全由代码算，模型只看长尾",
   copilot: "一句话描述需求，方案经校验、模拟、试执行，人工批准后写进底座",
   kb: "活动规则、代码摘要、历史案例：三路召回 + RRF 融合 + 精排",
@@ -45,7 +42,7 @@ const TAB_DESC: Record<Tab, string> = {
 
 // 侧栏分组
 const NAV_GROUPS: { label: string; tabs: Tab[] }[] = [
-  { label: "排查与研判", tabs: ["demo", "risk", "opinion"] },
+  { label: "排查", tabs: ["demo", "opinion"] },
   { label: "运营", tabs: ["copilot", "kb", "ops"] },
   { label: "记录", tabs: ["history", "eval"] },
 ];
@@ -129,8 +126,6 @@ export function App() {
         </div>
         {tab === "demo" ? (
           <Demo />
-        ) : tab === "risk" ? (
-          <RiskPage />
         ) : tab === "copilot" ? (
           <CopilotPage />
         ) : tab === "opinion" ? (

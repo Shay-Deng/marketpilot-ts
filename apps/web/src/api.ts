@@ -1,4 +1,4 @@
-import type { CopilotInterrupt, CopilotResult, Evidence, RcaReport, RiskAction, RiskBrief, RiskTrigger, RunEvent } from "@marketpilot/contracts";
+import type { CopilotInterrupt, CopilotResult, Evidence, RcaReport, RunEvent } from "@marketpilot/contracts";
 
 // gateway 客户端：开发时 Vite 把 /api 代理到 :3000，生产由 Caddy 转发
 
@@ -236,142 +236,7 @@ export interface ManagedActivityRow {
   createdAt: string;
 }
 
-// ---------- 风控中台（mock）与行为剧本 R1–R5 ----------
-
-export interface RiskScenario {
-  id: string;
-  title: string;
-  how: string;
-  expected: string;
-}
-
-export interface RiskStatus {
-  configured: boolean;
-  scenarios: RiskScenario[];
-  latestSeq?: number;
-  dataAsOf?: string;
-  error?: string;
-}
-
-export interface RiskInjected {
-  scenario: string;
-  title: string;
-  seed: number;
-  targetUserId: string;
-  activityId: string;
-  ticketText: string;
-  expected: { verdict: string };
-  reportedAt: string;
-  notes: {
-    batch?: string[];
-    labeled?: number;
-    missed?: string[];
-    falsePositives?: string[];
-    gangId?: string;
-    planId?: string;
-    change?: string;
-    strategyVersion?: string;
-    draws?: { total: number; highValue: number; batchDraws: number; batchHighValue: number; users: number };
-    changeSeq?: { from: number; to: number };
-    [k: string]: unknown;
-  };
-}
-
-export interface RiskChange {
-  seq: number;
-  subjectType: string;
-  subjectValue: string;
-  scene: string;
-  op: "UPSERT" | "EXPIRE" | "REVOKE";
-  riskLevel: string;
-  riskLabels: string[];
-  gangId: string | null;
-  status: string;
-  expireAt: string | null;
-  version: number;
-  changedAt: string;
-}
-
-export interface RiskChangePage {
-  changes: RiskChange[];
-  nextSeq: number;
-  latestSeq: number;
-  dataAsOf: string;
-}
-
-export interface RiskProfile {
-  subjectType: string;
-  subjectValue: string;
-  riskScore: number;
-  riskLevel: string;
-  suggestion: string;
-  riskLabels: string[];
-  hitReasons: { code: string; desc: string; weight: number; evidence: Record<string, unknown> }[];
-  gangId: string | null;
-  gangSize: number | null;
-  strategyVersion: string | null;
-  expireAt: string | null;
-  status: string;
-  version: number;
-}
-
 const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
-
-// ---- 风控研判（plan-phase2.md M16）----
-export interface RiskAlert {
-  activityId: string;
-  window: { from: string; to: string; sizeMs: number };
-  signal: { code: string; value: number; threshold: number; awardId?: number };
-  at: string;
-  text: string;
-}
-export interface RiskJudgeSummary {
-  runId: string;
-  status: string;
-  source: "alert" | "manual";
-  initiator: string | null;
-  ticket: string;
-  activityId: string | null;
-  verdict: string | null;
-  urgency: string | null;
-  batchSize: number | null;
-  pendingActions: number;
-  createdAt: string;
-  finishedAt: string | null;
-}
-export interface RiskActionState {
-  status: "PENDING" | "PARTIAL" | "APPROVED" | "REJECTED" | "EXPIRED" | "REVOKED";
-  signers: string[];
-  members: string[];
-  excluded: string[];
-  lastError: string | null;
-  executed: { approver: string; at: string; detail: unknown; message: string | null } | null;
-}
-export type RiskActionView = RiskAction & { state: RiskActionState };
-export interface RiskDecision {
-  actionId: string;
-  decision: string;
-  approver: string;
-  members: string[];
-  excluded: string[];
-  resultStatus: string | null;
-  resultMessage: string | null;
-  at: string;
-}
-export interface RiskJudgeDetail {
-  runId: string;
-  status: string;
-  error: string | null;
-  source: "alert" | "manual";
-  initiator: string | null;
-  ticket: string;
-  trigger: RiskTrigger | null;
-  activityId: string | null;
-  brief: (Omit<RiskBrief, "actions"> & { actions: RiskActionView[] }) | null;
-  decisions: RiskDecision[];
-  createdAt: string;
-  finishedAt: string | null;
-}
 
 // ---- 舆情快路径（plan-phase2.md M15）----
 export interface OpinionScenario {
@@ -478,18 +343,6 @@ export const api = {
   kbReindex: () => req<Record<string, unknown>>("/kb/reindex", post({})),
   confirmation: (runId: string) => req<CaseConfirmation>(`/runs/${runId}/confirm`),
   confirmCase: (runId: string, confirmedBy: string, note: string) => req<CaseConfirmation>(`/runs/${runId}/confirm`, post({ confirmedBy, ...(note.trim() ? { note: note.trim() } : {}) })),
-  riskStatus: () => req<RiskStatus>("/risk/status"),
-  riskInject: (scenario: string) => req<RiskInjected>("/risk/inject", post({ scenario })),
-  riskChanges: (sinceSeq: number, limit = 200) => req<RiskChangePage>(`/risk/changes?sinceSeq=${sinceSeq}&limit=${limit}`),
-  riskProfile: (subjectType: string, subjectValue: string) => req<RiskProfile>(`/risk/profiles?${new URLSearchParams({ subjectType, subjectValue }).toString()}`),
-  riskAlerts: () => req<RiskAlert[]>("/risk/judge/alerts"),
-  riskJudge: (b: { activityId: string; from: string; to: string; note?: string; initiator: string }) => req<{ runId: string; deduplicated: boolean }>("/risk/judge/runs", post({ ...b, idempotencyKey: randomId() })),
-  riskJudgeRuns: () => req<RiskJudgeSummary[]>("/risk/judge/runs"),
-  riskJudgeRun: (id: string) => req<RiskJudgeDetail>(`/risk/judge/runs/${id}`),
-  riskApprove: (id: string, aid: string, approver: string, exclude: string[]) => req<Record<string, unknown>>(`/risk/judge/runs/${id}/actions/${aid}/approve`, post({ approver, exclude })),
-  riskReject: (id: string, aid: string, approver: string, reason: string) => req<unknown>(`/risk/judge/runs/${id}/actions/${aid}/reject`, post({ approver, ...(reason.trim() ? { reason: reason.trim() } : {}) })),
-  riskRevoke: (id: string, aid: string, approver: string, reason: string) => req<unknown>(`/risk/judge/runs/${id}/actions/${aid}/revoke`, post({ approver, ...(reason.trim() ? { reason: reason.trim() } : {}) })),
-  riskMock: (op: "revoke" | "expire", subjectType: string, subjectValue: string) => req<{ op: string; seq: number }>(`/risk/mock/${op}`, post({ subjectType, subjectValue })),
 };
 
 // 订阅 Copilot 会话事件：停在反问 / 审批时不关，回复后图接着跑、事件接着推；结束才关
@@ -499,17 +352,6 @@ export function subscribeCopilot(runId: string, onEvent: (e: RunEvent) => void):
     const e = JSON.parse(m.data) as RunEvent;
     onEvent(e);
     if (e.type === "copilot.completed" || e.type === "run.failed" || e.type === "run.cancelled") es.close();
-  };
-  return () => es.close();
-}
-
-// 订阅研判 run 事件：risk.completed 是终态
-export function subscribeRisk(runId: string, onEvent: (e: RunEvent) => void): () => void {
-  const es = new EventSource(`${BASE}/runs/${runId}/events`);
-  es.onmessage = (m) => {
-    const e = JSON.parse(m.data) as RunEvent;
-    onEvent(e);
-    if (e.type === "risk.completed" || e.type === "run.failed" || e.type === "run.cancelled") es.close();
   };
   return () => es.close();
 }

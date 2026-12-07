@@ -74,11 +74,6 @@ export class BigMarketOps {
     return InjectResult.parse(await this.client.request("POST", "/agent/v1/inject", { scenario, seed }, 120_000));
   }
 
-  // 风控中台 mock 的撤销 / 过期（只在测试环境打开）：画像不删行，写一条变更
-  async riskMock(op: "revoke" | "expire", subject: { subjectType: string; subjectValue: string; scene: string }): Promise<{ op: string; seq: number }> {
-    return z.object({ op: z.string(), seq: z.number() }).parse(await this.client.request("POST", `/agent/v1/risk-platform/mock/${op}`, subject));
-  }
-
   // 恢复注入改过的底座状态（Redis 库存、规则树连线）
   async reset(): Promise<{ restored: number }> {
     return z.object({ restored: z.number() }).parse(await this.client.request("POST", "/agent/v1/inject/reset", {}));

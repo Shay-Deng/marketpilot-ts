@@ -7,5 +7,3 @@ packages:
 # 依赖的安装脚本：默认全部不运行；esbuild 的二进制由可选依赖提供，不需要它的 postinstall
 allowBuilds:
   esbuild: false
-  # RocketMQ 客户端带进来的 protobufjs：postinstall 只做版本检查，不需要
-  protobufjs: false

@@ -37,8 +37,6 @@ import type { EventHub } from "./event-hub.js";
 import { registerFeedback } from "./feedback.js";
 import { registerCopilot } from "./copilot.js";
 import { type RealBaseDeps, registerRealBase } from "./real-base.js";
-import { registerRiskPlatform } from "./risk-platform.js";
-import { registerRiskJudge } from "./risk-judge.js";
 import { registerKnowledge } from "./knowledge.js";
 import { pushText, registerOpinion } from "./opinion.js";
 import type { Embedder } from "@marketpilot/knowledge";
@@ -92,7 +90,6 @@ const TERMINAL_EVENTS = new Set([
   "run.completed",
   "copilot.completed",
   "faq.completed",
-  "risk.completed",
   "run.failed",
   "run.cancelled",
 ]);
@@ -259,8 +256,6 @@ export function buildApp(d: GatewayDeps): FastifyInstance {
     fail,
     rateLimited,
   });
-  registerRiskPlatform(app, { base: d.realBase ?? null, fail, rateLimited });
-  registerRiskJudge(app, { pool: d.pool, redis: d.redis, runs, queue, ledger: d.ledger, base: d.realBase ?? null, fail, rateLimited });
   registerCopilot(app, {
     pool: d.pool,
     runs,

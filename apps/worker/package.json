@@ -23,7 +23,6 @@
     "@marketpilot/adapter-fake": "workspace:*",
     "@marketpilot/agents-copilot": "workspace:*",
     "@marketpilot/agents-faq": "workspace:*",
-    "@marketpilot/agents-risk": "workspace:*",
     "@marketpilot/agents-rca": "workspace:*",
     "@marketpilot/contracts": "workspace:*",
     "@marketpilot/harness": "workspace:*",

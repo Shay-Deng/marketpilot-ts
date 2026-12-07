@@ -37,10 +37,6 @@ const detector = new OpinionDetector({
   emit: async (ev) => {
     await redis.xadd(INCIDENT_STREAM, "MAXLEN", "~", 10_000, "*", "data", JSON.stringify(ev));
   },
-  // 和行为流的活动信号进同一个告警队列，留给 M16 研判
-  alert: async (a) => {
-    await redis.multi().lpush("mp:alerts", JSON.stringify(a)).ltrim("mp:alerts", 0, 499).exec();
-  },
   graceMs: Number(env["OPINION_GRACE_MS"] ?? 5_000),
   log,
 });

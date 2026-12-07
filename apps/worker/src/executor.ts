@@ -1,7 +1,6 @@
 import { compileCopilotGraph, runCopilot } from "@marketpilot/agents-copilot";
 import { runFaq } from "@marketpilot/agents-faq";
 import { compileRcaGraph, type RcaDeps, runRca } from "@marketpilot/agents-rca";
-import { compileRiskGraph, type RiskPorts, runRisk } from "@marketpilot/agents-risk";
 import { type CopilotConfigPort, CopilotRunInput, type KnowledgePort, type MarketingCommandPort, type MarketingReadPort, type RunEventDraft } from "@marketpilot/contracts";
 import { type BreakerRegistry, createKnowledgeTool, createReadPortTools, type ModelGateway, ToolRegistry } from "@marketpilot/harness";
 import type { Ontology } from "@marketpilot/operators";
@@ -38,8 +37,6 @@ export interface ExecutorDeps {
     // 答疑前刷新这场活动的规则（规则改了就出新版本）；失败不影响答疑
     refreshRules?: (activityId: string) => Promise<void>;
   };
-  // 风控研判（plan-phase2.md M16）：批次、中台、增长系统、活动配置、舆情样本的只读端口；没接真实底座时为空，研判 run 直接失败
-  riskPorts?: RiskPorts | null;
   lease?: LeaseOptions;
   // 事件落库；默认 RunRepo.appendEvent（落库后 NOTIFY）
   sink?: (e: RunEventDraft) => Promise<void>;
@@ -94,7 +91,6 @@ async function execute(d: ExecutorDeps, runs: RunRepo, keeper: LeaseKeeper, run:
 
     if (run.agent === "copilot") return await executeCopilot(d, runs, keeper, run, { emit, coalescer, tracing, audit, signal, log });
     if (run.agent === "faq") return await executeFaq(d, runs, keeper, run, { emit, coalescer, tracing, audit, signal, log });
-    if (run.agent === "risk") return await executeRisk(d, runs, keeper, run, { emit, coalescer, tracing, audit, signal, log });
 
     const { port, reportedAt } = await d.portFor(run);
     const registry = new ToolRegistry();
@@ -199,40 +195,6 @@ async function executeFaq(d: ExecutorDeps, runs: RunRepo, keeper: LeaseKeeper, r
   if (!(await runs.finish(keeper.lease, "DONE", { report, stats: { steps: 2, modelRounds: report.mode === "NO_MATCH" ? 0 : 1, durationMs } }))) return "LOST";
   await c.emit({ runId, type: "faq.completed", payload: { report, durationMs } });
   c.log("答疑完成", { mode: report.mode, citations: report.citations.length });
-  return "DONE";
-}
-
-// 风控研判（plan-phase2.md M16）：和 RCA 同一套骨架，checkpoint 受 fence 保护；跑完写研判报告，处置走审批卡
-async function executeRisk(d: ExecutorDeps, runs: RunRepo, keeper: LeaseKeeper, run: RunRow, c: ExecCtx): Promise<ExecOutcome> {
-  const runId = run.runId;
-  if (!d.riskPorts) throw new Error("没有配置真实底座（AGENT_ADAPTER_URL），风控研判不可用");
-  const risk = run.input.risk;
-  if (!risk) throw new Error("研判 run 缺少唤醒包（input.risk）");
-  const recordAudit = c.audit.toolRecorder(d.owner);
-  const graph = compileRiskGraph(
-    {
-      ports: d.riskPorts,
-      model: c.tracing.wrapModel(d.modelFor(run)),
-      evidence: new PgEvidenceStore(d.pool),
-      results: new PgResultStore(d.pool),
-      invocations: new PgInvocationLog(d.pool),
-      breakers: d.breakers,
-      emit: c.emit,
-      record: async (r) => {
-        c.tracing.recordTool(r);
-        await recordAudit(r);
-      },
-    },
-    { checkpointer: createFencedSaver(d.pool, keeper.lease) },
-  );
-  const state = await runRisk(graph, { runId, input: { activityId: risk.activityId, trigger: risk.trigger, ticketText: run.input.ticketText }, signal: c.signal });
-  await c.coalescer.flush();
-  c.tracing.endNode();
-  const brief = state.brief!;
-  const durationMs = Date.now() - Date.parse(run.createdAt);
-  if (!(await runs.finish(keeper.lease, "DONE", { report: brief, stats: { steps: state.steps, modelRounds: state.modelRounds, durationMs } }))) return "LOST";
-  await c.emit({ runId, type: "risk.completed", payload: { brief, durationMs } });
-  c.log("研判完成", { verdict: brief.verdict, confidence: brief.confidence, urgency: brief.urgency, actions: brief.actions.length });
   return "DONE";
 }
 

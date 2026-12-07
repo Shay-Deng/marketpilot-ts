@@ -20,7 +20,7 @@ export interface DetectorDeps {
   store: OpinionStore;
   repo: IncidentSink;
   emit: (ev: IncidentEvent) => Promise<void>;
-  alert: (a: Record<string, unknown>) => Promise<void>;
+  alert?: (a: Record<string, unknown>) => Promise<void>;
   params?: BurstParams;
   // 窗口结束后等多久再算：给文本流留到齐的时间
   graceMs?: number;
@@ -63,7 +63,7 @@ export class OpinionDetector {
         const rep = await this.d.repo.representative(activityId, label, open.startMs, w + MINUTE);
         await this.d.repo.openIncident({ key, activityId, label, open, decision: r.decision, affectedTotal: total, sampleTextId: rep?.textId ?? null });
         await this.d.store.markOpen(activityId, label, true);
-        await this.d.alert({ kind: "OPINION_BURST", incidentKey: key, activityId, label, labelName: OPINION_LABEL_NAMES[label], decision: r.decision, startedAt: new Date(open.startMs).toISOString(), at: new Date(open.alertedMs).toISOString() });
+        await this.d.alert?.({ kind: "OPINION_BURST", incidentKey: key, activityId, label, labelName: OPINION_LABEL_NAMES[label], decision: r.decision, startedAt: new Date(open.startMs).toISOString(), at: new Date(open.alertedMs).toISOString() });
         this.d.log?.("舆情突发", { incidentKey: key, activityId, label, reason: r.decision.reason, affected: total });
         if (RCA_LABELS.includes(label) && rep) await this.trigger({ key, seq: 1, activityId, label, total, rep });
       } else if (open && r.decision.burst) {

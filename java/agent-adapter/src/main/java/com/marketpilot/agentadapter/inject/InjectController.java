@@ -10,12 +10,10 @@ import org.springframework.web.bind.annotation.RestController;
 public class InjectController {
     private final InjectService svc;
     private final WelcomeCreditService welcome;
-    private final com.marketpilot.agentadapter.risk.RiskScenarioService risk;
 
-    public InjectController(InjectService svc, WelcomeCreditService welcome, com.marketpilot.agentadapter.risk.RiskScenarioService risk) {
+    public InjectController(InjectService svc, WelcomeCreditService welcome) {
         this.svc = svc;
         this.welcome = welcome;
-        this.risk = risk;
     }
 
     // 抽奖页新用户的体验积分（每个用户只发一次）
@@ -24,18 +22,10 @@ public class InjectController {
         return welcome.grant(body.path("userId").asText(null));
     }
 
-    // 名单处置验收：让这个用户真实抽一次，看是不是只拿到兜底奖（只在测试环境）
-    @PostMapping("/agent/v1/demo/probe-draw")
-    public java.util.Map<String, Object> probeDraw(@RequestBody JsonNode body) {
-        return svc.probeDraw(body.path("userId").asText(null));
-    }
-
     @PostMapping("/agent/v1/inject")
     public InjectService.Injected inject(@RequestBody JsonNode body) {
         String scenario = body.path("scenario").asText();
         long seed = body.path("seed").asLong(System.currentTimeMillis());
-        // R1～R5 是风控研判的行为剧本（造账号、写中台画像、真实抽奖）；F1～F7 是链路故障
-        if (scenario.startsWith("R")) return risk.inject(scenario, seed);
         return svc.inject(scenario, seed);
     }
 

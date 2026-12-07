@@ -1,6 +1,5 @@
 import { CopilotMockModel } from "@marketpilot/agents-copilot";
 import { FaqMockModel } from "@marketpilot/agents-faq";
-import { RiskMockModel } from "@marketpilot/agents-risk";
 import { MockModel } from "@marketpilot/agents-rca";
 import { endpointsFromEnv, type ModelGateway, OpenAiCompatibleGateway } from "@marketpilot/harness";
 import type pg from "pg";
@@ -72,7 +71,7 @@ export function createModelFactory(env: Record<string, string | undefined>, ledg
     const delayMs = Number(env["MOCK_MODEL_DELAY_MS"] ?? 0);
     // Copilot 用自己的 Mock（按规则解析需求、套模板出方案）
     const mock = (agent?: string): ModelGateway =>
-      agent === "copilot" ? new CopilotMockModel() : agent === "faq" ? new FaqMockModel() : agent === "risk" ? new RiskMockModel() : new MockModel();
+      agent === "copilot" ? new CopilotMockModel() : agent === "faq" ? new FaqMockModel() : new MockModel();
     return { name: "mock", modelFor: (_runId, agent) => (delayMs > 0 ? delayed(mock(agent), delayMs) : mock(agent)) };
   }
   return {

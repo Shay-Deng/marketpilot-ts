@@ -13,4 +13,3 @@ export * from "./coalesce.js";
 export * from "./models.js";
 export * from "./knowledge.js";
 export * from "./incident-trigger.js";
-export * from "./risk-trigger.js";

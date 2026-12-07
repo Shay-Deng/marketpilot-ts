@@ -79,10 +79,6 @@ export function reduceRun(prev: RunView, e: RunEvent): RunView {
       v.report = e.payload.report;
       v.stats = e.payload.stats;
       break;
-    case "risk.completed":
-      v.status = "completed";
-      v.stats = { steps: v.steps.length, modelRounds: 0, durationMs: e.payload.durationMs };
-      break;
     case "run.failed":
       v.status = "failed";
       v.error = e.payload.message;
