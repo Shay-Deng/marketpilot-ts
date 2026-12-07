@@ -1,5 +1,5 @@
-import { type AgentAdapterClient, issueTicket } from "@marketpilot/adapter-big-market";
-import { CopilotResume, CopilotRunInput, ManagedActivity } from "@marketpilot/contracts";
+import { type AgentAdapterClient, BigMarketCommandPort, issueTicket } from "@marketpilot/adapter-big-market";
+import { CopilotResume, CopilotRunInput, ManagedActivity, PortError, type RollbackPayload } from "@marketpilot/contracts";
 import { CopilotSessionRepo, type ModelLedger, type ResumeError, type RunQueue, type RunRepo } from "@marketpilot/worker";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type pg from "pg";
@@ -13,6 +13,8 @@ import { z } from "zod";
 //   POST /copilot/runs/:id/reject      驳回
 //   POST /copilot/runs/:id/revise      带意见重新生成
 //   GET  /copilot/activities           Copilot 建过的活动（含漂移比对结果）
+//   POST /copilot/activities/:id/offline/preview  下线：按底座当前配置哈希试执行，出审批卡（不签票据）
+//   POST /copilot/activities/:id/offline          批准下线：按审批卡上的 payload 签票据，命令网关执行
 // 票据只在这里签：模型和 worker 都拿不到密钥；票据绑定审批卡的类型、幂等键和 payload 哈希，改一个字都过不了验票
 
 export interface CopilotDeps {
@@ -32,6 +34,17 @@ const Approver = z.string().trim().min(1).max(32).default("演示审批人");
 const ApproveBody = z.object({ approver: Approver });
 const RejectBody = z.object({ approver: Approver, reason: z.string().trim().max(200).optional() });
 const ReviseBody = z.object({ approver: Approver, feedback: z.string().trim().min(1).max(300) });
+const OfflineBody = z.object({ approver: Approver, expectedConfigHash: z.string().regex(/^[0-9a-f]{64}$/) });
+const ActivityId = z.string().regex(/^\d{1,12}$/);
+// 底座单个活动的读视图（只取下线要用的字段）
+const ActivityView = z.object({ configHash: z.string(), managed: z.boolean(), state: z.string().nullish() });
+
+// 下线命令（design.md §运行中活动的变更分级：冻结项要改，就下线旧活动、重建新活动）。一个活动只能下线一次，幂等键按活动号
+const offlineAction = (activityId: string, expectedConfigHash: string) => ({
+  type: "ROLLBACK_STRATEGY_CONFIG" as const,
+  idempotencyKey: `copilot-rollback-${activityId}`,
+  payload: { activityId, expectedConfigHash } satisfies RollbackPayload,
+});
 
 const RESUME_ERRORS: Record<ResumeError, [number, string]> = {
   NOT_FOUND: [404, "会话不存在"],
@@ -40,6 +53,12 @@ const RESUME_ERRORS: Record<ResumeError, [number, string]> = {
 };
 
 type Params = { Params: { id: string } };
+
+// 命令端口的错误映射成状态码（和真实底座审批接口一致）
+function portStatus(err: unknown): [number, string] {
+  if (err instanceof PortError) return [err.code === "NOT_FOUND" ? 404 : err.code === "INVALID_ARGS" ? 400 : err.code === "PERMISSION_DENIED" ? 403 : 503, err.message];
+  return [502, `调用真实底座失败：${err instanceof Error ? err.message : String(err)}`];
+}
 
 export function registerCopilot(app: FastifyInstance, d: CopilotDeps): void {
   const sessions = new CopilotSessionRepo(d.pool);
@@ -159,6 +178,70 @@ export function registerCopilot(app: FastifyInstance, d: CopilotDeps): void {
       return z.array(ManagedActivity).parse(await d.base.client.request("GET", "/agent/v1/copilot/activities"));
     } catch (err) {
       return d.fail(reply, 502, `读取底座失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
+
+  // 下线第一步：读底座当前配置哈希 → 试执行（命令网关检查是 Copilot 建的、还在运行、版本一致，不落库）→ 审批卡
+  app.post<Params>("/copilot/activities/:id/offline/preview", async (req, reply) => {
+    if (!d.base) return off(reply);
+    const id = ActivityId.safeParse(req.params.id);
+    if (!id.success) return d.fail(reply, 400, "活动号不合法");
+    try {
+      const a = ActivityView.parse(await d.base.client.request("GET", `/agent/v1/copilot/activities/${id.data}`));
+      if (!a.managed) return d.fail(reply, 409, `活动 ${id.data} 不是 Copilot 建的，不能在这里下线`);
+      if (a.state !== "ACTIVE") return d.fail(reply, 409, `活动 ${id.data} 已经下线`);
+      const action = offlineAction(id.data, a.configHash);
+      const r = await new BigMarketCommandPort(d.base.client).execute({ ...action, dryRun: true, actor: { userId: "preview", runId: `offline-${id.data}`, stepId: "preview" } });
+      if (r.status !== "ACCEPTED") return d.fail(reply, 409, r.message ?? `试执行没通过：${r.status}`, { code: r.status });
+      return { card: { commandType: action.type, idempotencyKey: action.idempotencyKey, payload: action.payload, summary: r.message ?? "" }, dryRun: { status: r.status, message: r.message ?? "" } };
+    } catch (err) {
+      const [status, message] = portStatus(err);
+      return d.fail(reply, status, message);
+    }
+  });
+
+  // 下线第二步：人批准 → 按审批卡上的 payload 签票据 → 命令网关验票、按幂等键执行。审批期间配置被改过，网关按版本拒绝
+  app.post<Params>("/copilot/activities/:id/offline", async (req, reply) => {
+    if (!d.base) return off(reply);
+    const id = ActivityId.safeParse(req.params.id);
+    const body = OfflineBody.safeParse(req.body ?? {});
+    if (!id.success) return d.fail(reply, 400, "活动号不合法");
+    if (!body.success) return d.fail(reply, 400, z.prettifyError(body.error));
+    if (await d.rateLimited(req, reply, "approve")) return reply;
+    const action = offlineAction(id.data, body.data.expectedConfigHash);
+    try {
+      // 审批记到建这个活动的 Copilot 会话上（copilot_decision 按会话存）
+      const managed = z.array(ManagedActivity).parse(await d.base.client.request("GET", "/agent/v1/copilot/activities")).find((m) => String(m.activityId) === id.data);
+      if (!managed) return d.fail(reply, 409, `活动 ${id.data} 不是 Copilot 建的，不能在这里下线`);
+      let ticket: ReturnType<typeof issueTicket>;
+      try {
+        ticket = issueTicket({ ...action, approver: body.data.approver, ttlSec: 120 }, d.base.ticketSecret);
+      } catch (err) {
+        return d.fail(reply, 503, err instanceof Error ? err.message : String(err));
+      }
+      const r = await new BigMarketCommandPort(d.base.client).execute({
+        ...action,
+        approvalTicket: ticket.ticket,
+        dryRun: false,
+        actor: { userId: body.data.approver, runId: managed.runId, stepId: `offline-${id.data}` },
+      });
+      await d.pool
+        .query("INSERT INTO copilot_decision (run_id, kind, decision, approver, idempotency_key, ticket_id, detail) VALUES ($1, $2, $3, $4, $5, $6, $7)", [
+          managed.runId,
+          "OFFLINE",
+          "APPROVE",
+          body.data.approver,
+          action.idempotencyKey,
+          ticket.claims.ticketId,
+          JSON.stringify({ commandType: action.type, activityId: id.data, status: r.status, message: r.message ?? null }),
+        ])
+        .catch(() => undefined);
+      const ok = r.status === "DONE" || r.status === "ALREADY_DONE";
+      if (!ok) return d.fail(reply, 409, r.message ?? `下线没有执行：${r.status}`, { code: r.status });
+      return { ...r, ticketId: ticket.claims.ticketId };
+    } catch (err) {
+      const [status, message] = portStatus(err);
+      return d.fail(reply, status, message);
     }
   });
 }

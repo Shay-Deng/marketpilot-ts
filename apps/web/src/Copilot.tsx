@@ -1,6 +1,6 @@
 import type { CopilotApprovalCard, CopilotInterrupt, CopilotResult, RunEvent } from "@marketpilot/contracts";
 import { useEffect, useRef, useState } from "react";
-import { ApiError, api, type CopilotDetail, type CopilotSummary, type ManagedActivityRow, subscribeCopilot } from "./api";
+import { ApiError, api, type CopilotDetail, type CopilotSummary, type ManagedActivityRow, type OfflinePreview, subscribeCopilot } from "./api";
 
 // 活动配置 Copilot（plan-phase2.md M11）：一句话需求 → 反问补齐 → 生成方案 → 确定性校验 → 成本模拟 → 试执行 → 人工审批 → 带票据提交 → 回读核对
 
@@ -165,7 +165,7 @@ export function CopilotPage() {
       <section className="card">
         <div className="card-head">
           <strong>Copilot 建过的活动</strong>
-          <span className="muted">每分钟比对一次底座里的配置和查找表，被人手工改过会标出来</span>
+          <span className="muted">每分钟比对一次底座里的配置和查找表，被人手工改过会标出来；冻结的配置要改，就下线旧活动、重建新活动</span>
         </div>
         {activities.length === 0 ? (
           <div className="muted">还没有</div>
@@ -178,6 +178,7 @@ export function CopilotPage() {
                 <th>状态</th>
                 <th>漂移</th>
                 <th>创建</th>
+                <th></th>
               </tr>
             </thead>
             <tbody>
@@ -190,6 +191,7 @@ export function CopilotPage() {
                   <td>
                     {a.createdBy} · {new Date(a.createdAt).toLocaleString()}
                   </td>
+                  <td>{a.state === "ACTIVE" && <Offline activityId={a.activityId} onDone={refreshLists} />}</td>
                 </tr>
               ))}
             </tbody>
@@ -271,6 +273,68 @@ function Pending(p: { pending: CopilotInterrupt; busy: boolean; runId: string; a
           按意见重新生成
         </button>
       </div>
+    </div>
+  );
+}
+
+// 下线 Copilot 建的活动：先试执行出审批卡，人批准后 gateway 签票据、命令网关执行（底座状态改成 close，配置行保留）
+function Offline({ activityId, onDone }: { activityId: number; onDone: () => void }) {
+  const [preview, setPreview] = useState<OfflinePreview | null>(null);
+  const [approver, setApprover] = useState("演示审批人");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const run = async (f: () => Promise<void>) => {
+    setBusy(true);
+    setMsg("");
+    try {
+      await f();
+    } catch (x: unknown) {
+      setMsg(x instanceof ApiError ? x.message : String(x));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!preview)
+    return (
+      <span>
+        <button className="link" disabled={busy} onClick={() => void run(async () => setPreview(await api.copilotOfflinePreview(activityId)))}>
+          {busy ? "试执行中…" : "下线"}
+        </button>
+        {msg && <span className="err"> {msg}</span>}
+      </span>
+    );
+  return (
+    <div className="approval">
+      <div className="approval-head">
+        <strong>待审批：{preview.card.summary.replace(/^试执行通过：/, "")}</strong>
+        <span className="pill">{preview.card.commandType}</span>
+      </div>
+      <div className="precheck">
+        网关试执行：{preview.dryRun.status} {preview.dryRun.message}
+      </div>
+      <div className="muted">下线后用户不能再参与这个活动，不能撤销；配置版本 {preview.card.payload.expectedConfigHash.slice(0, 12)}…，审批期间被改过会被拒绝</div>
+      <div className="row">
+        <label>
+          审批人 <input value={approver} maxLength={32} onChange={(e) => setApprover(e.target.value)} />
+        </label>
+        <button
+          className="primary"
+          disabled={busy || !approver.trim()}
+          onClick={() =>
+            void run(async () => {
+              await api.copilotOffline(activityId, approver.trim(), preview.card.payload.expectedConfigHash);
+              setPreview(null);
+              onDone();
+            })
+          }
+        >
+          批准并下线
+        </button>
+        <button disabled={busy} onClick={() => setPreview(null)}>
+          取消
+        </button>
+      </div>
+      {msg && <div className="err">{msg}</div>}
     </div>
   );
 }

@@ -241,6 +241,12 @@ export interface ManagedActivityRow {
   createdAt: string;
 }
 
+// 下线 Copilot 建的活动：试执行后的审批卡
+export interface OfflinePreview {
+  card: { commandType: string; idempotencyKey: string; payload: { activityId: string; expectedConfigHash: string }; summary: string };
+  dryRun: { status: string; message: string };
+}
+
 const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
 
 // ---- 工单分诊与归并（design.md §工作流③）----
@@ -376,6 +382,9 @@ export const api = {
   copilotReject: (id: string, approver: string, reason: string) => req<unknown>(`/copilot/runs/${id}/reject`, post({ approver, ...(reason.trim() ? { reason: reason.trim() } : {}) })),
   copilotRevise: (id: string, approver: string, feedback: string) => req<unknown>(`/copilot/runs/${id}/revise`, post({ approver, feedback })),
   copilotActivities: () => req<ManagedActivityRow[]>("/copilot/activities"),
+  copilotOfflinePreview: (activityId: number) => req<OfflinePreview>(`/copilot/activities/${activityId}/offline/preview`, post({})),
+  copilotOffline: (activityId: number, approver: string, expectedConfigHash: string) =>
+    req<{ status: string; message?: string; ticketId: string }>(`/copilot/activities/${activityId}/offline`, post({ approver, expectedConfigHash })),
   kbStatus: () => req<KbStatus>("/kb/status"),
   tickets: (q: Record<string, string>) => req<{ tickets: TicketRow[]; stats: { label: TriageLabel | null; status: string; n: number }[] }>(`/tickets?${new URLSearchParams(q).toString()}`),
   submitTicket: (t: { userId: string; activityId: string; content: string; category: string }) => req<TicketRow>("/tickets", post(t)),
