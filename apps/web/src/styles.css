@@ -321,7 +321,7 @@ nav button.active::before {
   background: var(--accent);
   box-shadow: 0 0 10px var(--accent);
 }
-/* 底座自己的子站点链接（抽奖页 / 运营后台 / 监控），只在叠加真实底座时出现 */
+/* 底座自己的子站点链接（抽奖页 / 监控），只在叠加真实底座时出现 */
 .showcase {
   display: flex;
   flex-direction: column;

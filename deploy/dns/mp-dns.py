@@ -12,7 +12,7 @@
 # 凭证：用实例 RAM 角色（默认 MarketPilotDnsRole，只授了云解析权限），从实例元数据拿临时凭证，机器上不放长期密钥。
 #      不在 ECS 上跑时，也可以用环境变量 ALIDNS_ACCESS_KEY_ID / ALIDNS_ACCESS_KEY_SECRET。
 # 环境变量：MP_ECS_RAM_ROLE（默认 MarketPilotDnsRole）、MP_DOMAIN（默认 marketpilotai.top）、
-#          MP_SUBDOMAINS（默认 "raffle erp grafana"）
+#          MP_SUBDOMAINS（默认 "raffle grafana"；运营后台 erp 已下线，它的记录停用，不再指回本机）
 import hashlib
 import hmac
 import ipaddress
@@ -42,7 +42,7 @@ HOLD_FILE = "/run/marketpilot-dns.hold"
 TTL = "600"
 
 DOMAIN = os.environ.get("MP_DOMAIN", "marketpilotai.top")
-SUBDOMAINS = os.environ.get("MP_SUBDOMAINS", "raffle erp grafana").split()
+SUBDOMAINS = os.environ.get("MP_SUBDOMAINS", "raffle grafana").split()
 
 
 def log(msg: str) -> None:

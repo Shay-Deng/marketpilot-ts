@@ -8,7 +8,7 @@ export const SESSION_COOKIE = "mp_session";
 
 // 两级权限：
 //   user  普通邀请码：只能进底座抽奖页（提交反馈、看给用户的答复），看不到排查过程
-//   staff 员工码：客服 / 运营，能进 Agent 排查台、运营后台、监控，审批补发
+//   staff 员工码：客服 / 运营，能进 Agent 排查台、监控，审批补发
 // 没配员工码时，邀请码都按员工处理（兼容只配了一种码的部署）；一个码都没配就不启用登录（本地开发，按员工处理）
 export type Role = "user" | "staff";
 
@@ -82,7 +82,7 @@ export function parseCookies(
   return out;
 }
 
-// domain：配了就写 Domain 属性，让底座的抽奖页、运营后台、监控这些子域名共用同一次登录
+// domain：配了就写 Domain 属性，让底座的抽奖页、监控这些子域名共用同一次登录
 export function sessionCookie(
   value: string,
   opts: { secure: boolean; maxAgeSec?: number; domain?: string },

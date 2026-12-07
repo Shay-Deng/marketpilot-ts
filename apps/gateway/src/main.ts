@@ -116,7 +116,6 @@ const app = buildApp({
     showcase: Object.fromEntries(
       [
         ["raffle", env["RAFFLE_URL"]],
-        ["erp", env["ERP_URL"]],
         ["grafana", env["GRAFANA_URL"]],
       ].filter(([, v]) => v),
     ),

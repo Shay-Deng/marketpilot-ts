@@ -5,10 +5,11 @@
 # 底座自带的 canal 配置写死了主机名 mysql / canal-server / elasticsearch，所以在 base 网络上给这几个别名；
 # Redis 和 MarketPilot 自己的 redis 重名，底座的叫 base-redis，只在 base 网络上。
 # agent-adapter 同时在两个网络上：MarketPilot 通过它读底座，底座网络之外谁也碰不到底座。
-# 底座自己的三个子站点（抽奖页、运营后台、监控，见 deploy/showcase.caddy）走单独的 showcase 网络：
-#   上面只有 Caddy、底座应用、运营后台静态站、Prometheus、Grafana，Caddy 碰不到 MySQL / Redis / MQ / ES；
+# 底座自己的两个子站点（抽奖页、监控，见 deploy/showcase.caddy）走单独的 showcase 网络：
+#   上面只有 Caddy、底座应用、Prometheus、Grafana，Caddy 碰不到 MySQL / Redis / MQ / ES；
 #   Caddy 对底座应用也只按白名单转发接口，并且要先过邀请码登录（gateway /auth/check）。
-# 子站点地址由 .env 的 SHOWCASE_HOST 推出来：raffle.<主机>、erp.<主机>、grafana.<主机>
+# 子站点地址由 .env 的 SHOWCASE_HOST 推出来：raffle.<主机>、grafana.<主机>
+# 底座自带的运营后台（erp）不再部署：功能是半成品，演示里也用不到（2026-12-07，见 docs/progress.md）
 
 # 容器标准输出日志封顶：2026-12-06 线上底座应用因返利消息无限重投，标准输出日志涨到 11G、把 40G 盘写满
 x-log: &log
@@ -183,7 +184,6 @@ services:
       # 登录 cookie 对子域名生效；演示页顶栏放底座子站点的链接
       COOKIE_DOMAIN: ${SHOWCASE_HOST:?在 .env 里设置 SHOWCASE_HOST（主站主机名，例如 demo.example.com）}
       RAFFLE_URL: ${SHOWCASE_SCHEME:-https}://raffle.${SHOWCASE_HOST}${SHOWCASE_PORT:-}
-      ERP_URL: ${SHOWCASE_SCHEME:-https}://erp.${SHOWCASE_HOST}${SHOWCASE_PORT:-}
       GRAFANA_URL: ${SHOWCASE_SCHEME:-https}://grafana.${SHOWCASE_HOST}${SHOWCASE_PORT:-}
 
   # 主站 Caddy 额外挂上底座子站点的配置和抽奖页
@@ -191,25 +191,12 @@ services:
     environment:
       MAIN_URL: ${SHOWCASE_SCHEME:-https}://${SHOWCASE_HOST}${SHOWCASE_PORT:-}
       RAFFLE_ADDRESS: ${SHOWCASE_SCHEME:-https}://raffle.${SHOWCASE_HOST}
-      ERP_ADDRESS: ${SHOWCASE_SCHEME:-https}://erp.${SHOWCASE_HOST}
       GRAFANA_ADDRESS: ${SHOWCASE_SCHEME:-https}://grafana.${SHOWCASE_HOST}
     volumes:
       - ./deploy/showcase.caddy:/etc/caddy/sites/showcase.caddy:ro
       - ./deploy/raffle:/srv-raffle:ro
     networks:
       - default
-      - showcase
-
-  # 运营后台（big-market-erp）：源码在底座侧仓库，构建时只把写死的后端地址换成同源相对地址，见 deploy/erp/Dockerfile
-  erp:
-    build:
-      context: deploy/erp
-      additional_contexts:
-        erp: ${BIG_MARKET_ERP_HOME:?在 .env 里设置 BIG_MARKET_ERP_HOME 为运营后台仓库路径}
-    image: marketpilot-erp:latest
-    restart: unless-stopped
-    mem_limit: 64m
-    networks:
       - showcase
 
   # 底座监控：只采底座应用 actuator 暴露的指标，保留 3 天

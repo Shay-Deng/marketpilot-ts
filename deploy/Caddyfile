@@ -1,7 +1,7 @@
 # Caddy（plan.md M8）：自动 HTTPS；/api 转发到 gateway（SSE 不缓冲）；其余是前端静态文件
 # SITE_ADDRESS 填域名即可自动申请证书；本机试跑可以填 :80 走纯 HTTP
 
-# 叠加真实底座时会挂进来底座的子站点（抽奖页 / 运营后台 / 监控），见 deploy/showcase.caddy；没挂就什么都不导入
+# 叠加真实底座时会挂进来底座的子站点（抽奖页 / 监控），见 deploy/showcase.caddy；没挂就什么都不导入
 import /etc/caddy/sites/*.caddy
 
 {$SITE_ADDRESS:localhost} {
