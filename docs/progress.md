@@ -1977,5 +1977,26 @@ node scripts/accept-knowledge.mjs https://marketpilotai.top/api "$STAFF"
   - 幂等键 `copilot-rollback-900001`；审计表两行（试执行、执行），执行人 `ops-owner`。
   - 回读：Copilot 管理状态 CLOSED，底座 `close`；`/healthz/deep` 正常。
 - **发现的缺口**：命令网关支持下线，但 gateway 和页面上都没有发起下线的入口（Copilot 的意图里也没有"下线"）。这次只能用一次性脚本。
-  - 要不要在「活动配置」页给 Copilot 建的活动加一个"下线"按钮（同样走审批卡 → 签票据 → 命令网关），待你决定。
+  - ~~要不要加"下线"按钮~~ **已加（用户要求；本机已完成，线上待部署）**，见下一节。
+
+### 「活动配置」页加下线按钮（2026-12-07，本机已完成，线上未部署）
+- **依据**：design.md §运行中活动的变更分级，冻结项要改就下线旧活动、重建新活动；每个写操作要有审批和幂等。命令网关早就支持 `ROLLBACK_STRATEGY_CONFIG`，这次只补发起入口，Java 侧没改。
+- **gateway**：
+  - `POST /copilot/activities/:id/offline/preview`：读底座当前配置哈希，确认是 Copilot 建的、还是 ACTIVE，再试执行，不签票据。通过就返回审批卡，否则 409。
+  - `POST /copilot/activities/:id/offline`：参数是审批人和审批卡上的配置哈希。gateway 签票据（120 秒有效），命令网关验票、按幂等键 `copilot-rollback-<活动号>` 执行。
+  - 审批期间配置被改过时，网关按版本拒绝，返回 409。
+  - 结果记进 `copilot_decision`（kind = OFFLINE），挂在建这个活动的 Copilot 会话上。
+- **页面**：「Copilot 建过的活动」表里，ACTIVE 的行有「下线」。点了先试执行，弹出审批卡（试执行结果、配置版本、不能撤销的提示、审批人），「批准并下线」后刷新列表。
+- **测试**：`apps/gateway/test/copilot-offline.test.ts` 5 条：
+  - 预览只试执行、不签票据；
+  - 不是 Copilot 建的或已下线的直接拒绝；
+  - 票据绑定审批卡 payload，审批记到建活动的会话；
+  - 网关拒绝时返回 409 并留痕；
+  - 参数不合法返回 400。
+  lint、typecheck、全部单测通过。
+- **本机页面验收**：对 900006 点「下线」，审批卡显示试执行 ACCEPTED；批准后列表变 CLOSED、按钮消失。
+  - 底座 `state = close`。
+  - 审批记录在 `agent_command_audit`（两行）和 `copilot_decision`（OFFLINE / APPROVE / DONE，带票据号）里都有。
+  - 控制台没有报错。
+- **上线**：需要重建 gateway 和 web（worker 共用 gateway 的镜像），不用迁移，也不用改 `.env`。线上目前没有 ACTIVE 的 Copilot 活动（900001 已下线），上线后的验收可以用 API 预览 900001，预期返回 409"已经下线"。
 
