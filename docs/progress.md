@@ -1895,6 +1895,11 @@ mvn -B -q -f java/agent-adapter/pom.xml test
 - **底座库**：
   - 在服务器上跑了 `scripts/apply-agent-schema.sh .env`，补上 agent-adapter 的新表和受限账号 `agent_cfg`。
   - 再把 `agent_cfg` 的密码改成 `.env` 里的新值。实测新密码能登录，本机默认密码 `agent_cfg_dev_only` 被拒。
+  - 之后把改密码并入了 `scripts/apply-agent-schema.sh`：环境文件里有 `BASE_MYSQL_CONFIG_PASSWORD` 就执行 `ALTER USER`，再用新密码登录一次确认。没有这个键就保持本机默认密码，并提示线上不能这样用。
+    - 口令经环境变量和标准输入传给 mysql，不进命令行参数。
+    - 转义用 sed：macOS 自带的 bash 3.2 做字符串替换时会保留反斜杠。
+    - 本机测过带单引号和反斜杠的密码，测完改回了默认密码。
+    - 线上用 `.env` 重跑了一次：新密码登录正常，`/healthz/deep` 全部 ok。
 - **代码**：
   - 用 `git archive HEAD` 传到 `/opt/marketpilot`，并删掉已从仓库删除的 `apps/gateway/test/feedback.test.ts`。
   - 服务器上记录部署版本到 `.deployed-rev`。

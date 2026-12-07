@@ -318,18 +318,14 @@ pnpm eval:copilot && pnpm eval:kb && pnpm eval:triage && pnpm eval:merge
 
    服务器只有 8G 内存时，运营后台（erp）的前端镜像不要在服务器上构建：在本机 `docker buildx build --platform linux/amd64` 打好，用 `docker save | ssh <服务器> docker load` 传上去。其余镜像按 `gateway worker web agent-adapter base-app` 的顺序逐个 `build`，再 `up -d`（不加 `--build`）。
 
-   接真实底座时还有两步：
-   - 补 agent-adapter 的表和受限账号。数据卷已经存在时，MySQL 不会再执行初始化脚本，要手动补；脚本可以重复执行：
+   接真实底座时，每次启动或升级后跑一次下面的脚本，新建的数据卷也要跑：
+   - 它补上 agent-adapter 的表和受限账号。数据卷已经存在时，MySQL 不会再执行初始化脚本。
+   - 初始化脚本建账号 `agent_cfg` 时用的是本机默认密码。脚本会把它改成 `.env` 里 `BASE_MYSQL_CONFIG_PASSWORD` 的值，再用新密码登录一次确认。
+   - 可以重复执行。
 
-     ```bash
-     scripts/apply-agent-schema.sh .env
-     ```
-
-   - 把受限账号 `agent_cfg` 的密码改成 `.env` 里的值。初始化脚本建账号时用的是本机默认密码，线上必须换：
-
-     ```bash
-     P="$(grep '^BASE_MYSQL_CONFIG_PASSWORD=' .env | cut -d= -f2-)"; echo "ALTER USER 'agent_cfg'@'%' IDENTIFIED BY '$P';" | docker exec -i marketpilot-mysql-1 sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD"'; unset P
-     ```
+   ```bash
+   scripts/apply-agent-schema.sh .env
+   ```
 
    知识库里的活动规则、配置字典、故障码由 worker 启动时自动入库（配了模型 key 就用真实向量模型）。底座代码摘要是可选的，要在有底座源码的机器上跑 `apps/worker/src/kb-ingest-code.ts`，做法见 [docs/progress.md](docs/progress.md) 的 M14 和 M17 两节。
 
