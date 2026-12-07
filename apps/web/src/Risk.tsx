@@ -10,7 +10,7 @@ import {
 
 // 风控研判（plan-phase2.md M12）：行为剧本 R1–R5 在底座上真实抽奖，同时扮演风控中台写画像和变更流水；
 // 下面的"中台变更流水"就是"从中台系统中读取风控结果"的增量拉取：按 seq 往后拉，撤销和过期也是一条变更。
-// 风控 Agent 的研判在下一个里程碑接上
+// 风控 Agent 的研判在 M16 接上
 
 const LEVEL_LABEL: Record<string, string> = {
   HIGH: "高",

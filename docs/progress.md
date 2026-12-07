@@ -1225,3 +1225,56 @@ node --import tsx scripts/armory-check.mjs 100006  # 种子策略：TS 装配和
 ```
 
 页面上：员工登录 → "活动配置" → 点"缺信息（会反问）" → 回答"预算 2 万，预计 3000 人" → 看审批卡 → 批准 → 结果显示"已生效、回读一致" → 下方"Copilot 建过的活动"多一行 → 打开 `raffle.<主站>/?activity=<新活动号>` 能抽。
+
+## M12 风控中台 mock + 行为模拟器（2026-12-07，本机已完成；第 2 阶段连续推进中，线上未动）
+
+对应章节：design §风控中台接口与数据模型、§风控研判 第 5 步（排除地推误伤）、§评测 风控研判剧本集 R1–R5、§测试与仿真组件；plan-phase2.md M12。
+
+### 已完成
+
+- **mock 中台与增长系统**（agent-adapter，新库 `mock_platform`，`agent_rw` 有 SELECT / INSERT / UPDATE）：
+  - 表：`risk_profile`、`risk_change_log`、`risk_gang`、`acq_plan`、`acq_registration`。字段按设计的数据模型。
+  - 画像每次写入或关闭，都在同一个事务里追加一条变更（seq 自增），version 加一。撤销、过期不删行。
+  - `RiskExpiryJob` 每 60 秒把到期的画像改成 EXPIRED，同样记一条变更。
+  - "从中台系统中读取风控结果"：`GET /agent/v1/risk-platform/changes?sinceSeq&limit`（返回 nextSeq / latestSeq / dataAsOf）、`/profiles`、`/gangs/{id}`。
+  - 增长系统只读：`GET /agent/v1/acquisition/plans`、`POST /agent/v1/acquisition/registrations`（一次最多 500 个）。
+  - 测试环境专用：`POST /agent/v1/risk-platform/mock/{revoke|expire}`，和注入器同一个开关。
+- **行为模拟器 R1–R5**（`RiskScenarioService`，走 `/agent/v1/inject`，scenario 以 R 开头）：
+  - 每个剧本造一批账号，写注册归因和中台画像，再调底座自己的抽奖接口真实抽奖。中台标注故意有误差（召回约 0.8，混入误标）。
+  - R1 团伙换号回来：老团伙 4 个号 + 12 个新号挤在 3 台设备、接码号、6 分钟内注册、机械连抽；标出 10 个，漏 2 个，误标 1 个正常用户。
+  - R2 正常地推：有报备计划，一人一机、运营商号码、地址不同、注册后有使用；同摊位 Wi-Fi 同 IP 段，标了 3 个只有网络标签的中风险。
+  - R3 地推刷量：也有报备，但 3 台设备、18/20 是接码 / 虚拟号、每 2 分钟注册一个、地址变形、注册后不用；只标出 6 个。
+  - R4 配置漏洞：临时把权重档位改成"第 3 次进高价值档"，风险账号每人正好抽 3 次。本机一次跑出风险账号高价值中奖率 33%，其余 12.5%。
+  - R5 中台误标爆发：20 个正常老用户抽完后，新策略版本把 16 个只因共用网络标成中高风险。
+  - 返回 notes：本批账号、标出 / 漏标 / 误标、团伙或计划编号、抽奖统计（总数、高价值、本批）、这次写的变更序号区间。
+- **contracts**：`RiskSignalPort`（listChanges / getProfile / getGang）、`AcquisitionPort`（listPlans / getRegistrations），以及画像、变更、团伙、计划、注册归因的 zod schema。标签必须是"大类.子类"两级编码。
+- **adapter-big-market**：`BigMarketRiskSignalPort`、`BigMarketAcquisitionPort`。返回值过契约，不合契约按瞬时错误处理（中台是外部数据）。
+- **gateway**（员工权限）：`/risk/status`、`/risk/inject`（只收 R1–R5）、`/risk/changes`、`/risk/profiles`、`/risk/gangs/:id`、`/risk/acquisition/*`、`/risk/mock/:op`。
+- **web**：新标签页"风控研判"。选剧本 → 执行（10～20 秒）→ 剧本摘要和风控告警 → 中台变更流水按 seq 增量拉取。每行可以看画像（命中原因），可以让 mock 中台撤销或过期，再拉一次就看到新变更。
+- **验收脚本** `scripts/accept-risk-platform.mjs`，已加进 full 回归：每个剧本生成后按 seq 增量拉到的变更连续不漏、和剧本报的区间一致，剧本特征数据齐全，撤销 / 过期各是一条变更。
+
+### 偏离设计（附原因）
+
+- **R1–R5 放在 Java 注入器里，不在 `tools/simulator`。** 原因：要真实调用底座抽奖，需要充值（走底座的 MQ）、等账户到账、拿注入锁，这些 F1–F7 的注入器都已经有了，放在 TS 里要重写一遍。`tools/simulator` 仍然是仿真底座的数据生成器。
+- **mock 中台的表放在单独的库 `mock_platform`，不放 agent-adapter 自己的库。** 原因：它们代表外部系统，不是本项目的数据。换真实中台时整库丢掉，不影响本项目的表。
+
+### 已自行决定
+
+- **R4 临时改权重档位的方式和 F2 / F4 一样：** 记一条撤销记录，下一次注入或 `/agent/v1/inject/reset` 时改回原值，并重新装配。改和改回都写 `agent_config_change` 和运维事件，RCA 的配置变更证据能看到。
+- **画像过期时间取标签大类默认有效期**（ACCOUNT 90 天、DEVICE / GANG 30 天、BEHAVIOR 7 天、NETWORK 24 小时）。剧本里按主要标签写死。
+- **账号、计划、团伙编号用注入时刻（毫秒，36 进制）做前缀。** seed 只决定随机数，同一个 seed 重复注入也不会撞主键。
+- **`nextSeq` 是"下一次调用传的 sinceSeq"**，即本页最后一条的 seq，不是"下一条的 seq"。契约里写明了。
+- **演示页打开时从最新序号开始同步**，只显示之后的变更，不把历史流水全拉下来。
+
+### 怎么验收
+
+```bash
+pnpm --filter @marketpilot/adapter-big-market test   # 含 risk-port 7 个：增量拉取、参数校验、NOT_FOUND、不合契约、URL 编码、计划、注册归因上限
+pnpm --filter @marketpilot/gateway test               # 含 risk-platform 5 个：只收 R1–R5、透传与校验、404 映射、mock 只许 revoke / expire、没配底座
+node scripts/accept-risk-platform.mjs http://127-0-0-1.sslip.io:8080/api <员工码>
+scripts/regress.sh full                               # F1–F7（F7 照旧）→ 风控中台 R1–R5 → 抽奖页 → Copilot
+```
+
+预期：验收脚本 21 项全绿，最后一行是"风控中台验收全部通过"。页面上"风控研判"执行 R1 后，变更流水里出现约 18 条新变更；点某一行的"撤销"，再出现一条 `撤销 · REVOKED · v2`。
+
+**回归脚本修正**：`scripts/accept-prod.sh` 用 `docker kill` 杀 worker，Docker 把它当成手动停止，`restart: unless-stopped` 不会拉起。连跑两次 full 回归时，第二次只剩一个 worker，被杀后没人接手。现在验收前先启动所有停着的 worker（少于两个直接失败），结束时（含失败退出）把被杀的 worker 拉起来。

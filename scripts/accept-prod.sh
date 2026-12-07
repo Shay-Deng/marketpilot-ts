@@ -17,6 +17,11 @@ json() { node -pe "JSON.parse(require('fs').readFileSync(0,'utf8'))$1"; }
 ok() { echo "✅ $*"; }
 fail() { echo "❌ $*"; exit 1; }
 
+# 租约接管至少要两个 worker 在跑。docker kill 算"手动停止"，restart: unless-stopped 不会把上一次验收杀掉的 worker 拉起来，
+# 所以先把停着的 worker 都启动（2026-12-07 连跑两次 full 回归时，第二次只剩一个 worker，被杀后没人接手）
+for n in $(docker ps -a --filter name=marketpilot-worker --filter status=exited --format '{{.Names}}'); do docker start "$n" >/dev/null; done
+[ "$(docker ps -q --filter name=marketpilot-worker | wc -l | tr -d ' ')" -ge 2 ] || fail "租约接管需要至少两个 worker 在跑"
+
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/healthz/ready")
 [ "$code" = 200 ] && ok "就绪检查 200" || fail "就绪检查返回 $code"
 
@@ -56,6 +61,8 @@ for id in $(docker ps -q --filter name=marketpilot-worker); do
 done
 [ -n "$victim" ] || fail "找不到持有租约的容器（owner=$owner）"
 docker kill -s SIGTERM "$victim" >/dev/null
+# 验收结束（含失败退出）时把被杀的 worker 拉起来，恢复成两个 worker
+trap 'rm -f "$JAR" "$SSE"; docker start "$victim" >/dev/null 2>&1 || true' EXIT
 ok "对 $victim 发 SIGTERM（租约持有者 $owner，fence=$fence_before）"
 
 for _ in $(seq 1 90); do
