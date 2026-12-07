@@ -54,6 +54,8 @@ public class HealthController {
         m.put("injectEnabled", props.inject().enabled());
         // 抽奖决策索引（底座日志跟踪）是否在工作
         m.put("decisionLog", decisions.status());
+        // Copilot 管理的活动里配置漂移的个数（plan-phase2.md M11）；表不存在时为 null
+        m.put("configDrift", count("select count(*) from agent_strategy_config where state = 'ACTIVE' and drift is not null"));
         return m;
     }
 
@@ -63,6 +65,14 @@ public class HealthController {
             return true;
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    private Integer count(String sql) {
+        try {
+            return own.jdbc().queryForObject(sql, Integer.class);
+        } catch (Exception e) {
+            return null;
         }
     }
 }

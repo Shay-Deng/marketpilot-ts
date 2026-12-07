@@ -158,6 +158,8 @@ services:
       BASE_RABBITMQ_MGMT_URL: http://rabbitmq:15672
       BASE_RABBITMQ_MGMT_AUTH: admin:${BASE_RABBITMQ_PASSWORD:-admin}
       BASE_API_URL: http://base-app:8098
+      # Copilot 写配置用的受限账号（plan-phase2.md D1）；线上要换掉默认口令，并用 ALTER USER 同步到 MySQL
+      BASE_MYSQL_CONFIG_PASSWORD: ${BASE_MYSQL_CONFIG_PASSWORD:-agent_cfg_dev_only}
     volumes:
       - baselogs:/base-logs:ro
     depends_on:

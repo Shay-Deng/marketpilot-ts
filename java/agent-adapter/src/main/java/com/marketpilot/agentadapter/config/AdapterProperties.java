@@ -12,13 +12,17 @@ public record AdapterProperties(
         int awardTaskTimeoutMin,
         int maxRows,
         HealthGate healthGate,
-        Inject inject) {
+        Inject inject,
+        Copilot copilot) {
 
     public record Base(String jdbcPrefix, String roUser, String roPassword, int dbCount, int tbCount, String zone, String esUrl, String sendAwardQueue, String logPath, String logZone) {}
 
     public record Own(String jdbcUrl, String user, String password) {}
 
     public record HealthGate(int windowMin, double minSuccessRate, int minSamples, java.util.List<String> awardKeys) {}
+
+    // Copilot 写配置（plan-phase2.md D1）：受限账号只能写底座的活动和策略配置表
+    public record Copilot(String writeUser, String writePassword, String baseApiUrl) {}
 
     public record Inject(boolean enabled, String user, String password, String rabbitmqManagementUrl, String rabbitmqManagementAuth, String baseApiUrl) {}
 }

@@ -6,6 +6,7 @@ import com.marketpilot.agentadapter.base.BaseDb;
 import com.marketpilot.agentadapter.base.OwnDb;
 import com.marketpilot.agentadapter.config.AdapterProperties;
 import com.marketpilot.agentadapter.config.ApiException;
+import com.marketpilot.agentadapter.copilot.ConfigCommandService;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,8 +35,11 @@ public class CommandService {
     private final HealthGate health;
     private final RabbitTemplate rabbit;
     private final AdapterProperties props;
+    private final ConfigCommandService config;
 
-    public CommandService(BaseDb base, OwnDb own, TicketVerifier tickets, HealthGate health, RabbitTemplate rabbit, AdapterProperties props) {
+    public CommandService(BaseDb base, OwnDb own, TicketVerifier tickets, HealthGate health, RabbitTemplate rabbit, AdapterProperties props,
+            ConfigCommandService config) {
+        this.config = config;
         this.base = base;
         this.own = own;
         this.tickets = tickets;
@@ -52,7 +56,9 @@ public class CommandService {
     public record Result(String status, String idempotencyKey, String message, Map<String, Object> detail) {}
 
     public Result execute(Command c) {
-        if (!REISSUE_AWARD.equals(c.type())) throw ApiException.invalid("命令 " + c.type() + " 不在白名单里（当前只开放 REISSUE_AWARD）");
+        // Copilot 的配置命令单独处理（plan-phase2.md M11），补发的流程不变
+        if (ConfigCommandService.TYPES.contains(c.type())) return config.execute(c);
+        if (!REISSUE_AWARD.equals(c.type())) throw ApiException.invalid("命令 " + c.type() + " 不在白名单里（当前开放 REISSUE_AWARD 和 Copilot 的配置命令）");
         Map<String, String> p = c.payload();
         for (String f : List.of("userId", "activityId", "orderId", "awardId")) {
             if (p == null || p.get(f) == null || p.get(f).isBlank()) throw ApiException.invalid("payload 缺少 " + f);
@@ -163,6 +169,8 @@ public class CommandService {
 
     // 查命令状态；ACCEPTED 的会再回读一次中奖记录
     public Result status(String idempotencyKey) {
+        Result cfg = config.status(idempotencyKey);
+        if (cfg != null) return cfg;
         Map<String, Object> row = findCommand(idempotencyKey);
         if (row == null) throw ApiException.notFound("没有这个命令：" + idempotencyKey);
         return refresh(idempotencyKey, row, false);

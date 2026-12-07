@@ -73,6 +73,11 @@ agent:
     # 只统计发放后会回写 award_state=completed 的奖品类型。底座的 openai_use_count 发放成功也不回写状态、
     # openai_model 没有发放实现，把它们算进来成功率永远上不去
     award-keys: user_credit_random
+  # Copilot 的配置命令（plan-phase2.md M11、D1）：用只能写配置表的受限账号，不复用注入器的账号
+  copilot:
+    write-user: ${BASE_MYSQL_CONFIG_USER:agent_cfg}
+    write-password: ${BASE_MYSQL_CONFIG_PASSWORD:agent_cfg_dev_only}
+    base-api-url: ${BASE_API_URL:http://127.0.0.1:8098}
   # 故障注入器：只在测试环境打开；打开时用有写权限的账号
   inject:
     enabled: ${AGENT_INJECT_ENABLED:false}

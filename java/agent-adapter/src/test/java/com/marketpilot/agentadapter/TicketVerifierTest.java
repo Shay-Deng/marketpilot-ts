@@ -12,7 +12,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class TicketVerifierTest {
-    private final AdapterProperties props = new AdapterProperties("t", "secret-1", null, null, 5, 500, null, null);
+    private final AdapterProperties props = new AdapterProperties("t", "secret-1", null, null, 5, 500, null, null, null);
     private final TicketVerifier v = new TicketVerifier(props);
     private final Map<String, String> payload = Map.of("userId", "u1", "activityId", "100301", "orderId", "o1", "awardId", "101");
 
@@ -42,7 +42,7 @@ class TicketVerifierTest {
         assertThrows(ApiException.class, () -> v.verify(t, "REISSUE_AWARD", "k2", payload));
         String expired = ticket(TicketVerifier.payloadHash(payload), Instant.now().minusSeconds(1), "k1");
         assertThrows(ApiException.class, () -> v.verify(expired, "REISSUE_AWARD", "k1", payload));
-        TicketVerifier forger = new TicketVerifier(new AdapterProperties("t", "other", null, null, 5, 500, null, null));
+        TicketVerifier forger = new TicketVerifier(new AdapterProperties("t", "other", null, null, 5, 500, null, null, null));
         assertThrows(ApiException.class, () -> new TicketVerifier(props).verify(
                 forger.sign(Map.of("ticketId", "x", "type", "REISSUE_AWARD", "idempotencyKey", "k1", "payloadHash", TicketVerifier.payloadHash(payload), "approver", "a", "expiresAt", Instant.now().plusSeconds(60).toString())),
                 "REISSUE_AWARD", "k1", payload));
@@ -62,7 +62,7 @@ class TicketVerifierTest {
     @Test
     void verifiesTicketSignedByTs() {
         assertEquals(VECTOR_HASH, TicketVerifier.payloadHash(VECTOR_PAYLOAD));
-        TicketVerifier tv = new TicketVerifier(new AdapterProperties("t", "vector-secret", null, null, 5, 500, null, null));
+        TicketVerifier tv = new TicketVerifier(new AdapterProperties("t", "vector-secret", null, null, 5, 500, null, null, null));
         TicketVerifier.Claims c = tv.verify(VECTOR_TICKET, "REISSUE_AWARD", "reissue:776696283914:101", VECTOR_PAYLOAD);
         assertEquals("演示审批人", c.approver());
         assertEquals("tk-vector", c.ticketId());

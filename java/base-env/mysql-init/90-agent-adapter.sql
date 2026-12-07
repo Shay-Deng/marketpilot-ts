@@ -13,6 +13,20 @@ GRANT SELECT ON big_market_02.* TO 'agent_ro'@'%';
 -- 读写账号：只能写 agent_adapter 库（命令幂等表等），碰不到底座的库
 CREATE USER IF NOT EXISTS 'agent_rw'@'%' IDENTIFIED BY 'agent_rw_dev_only';
 GRANT SELECT, INSERT, UPDATE, DELETE ON agent_adapter.* TO 'agent_rw'@'%';
+
+-- 配置写账号（plan-phase2.md D1）：只有命令网关的 Copilot 命令用，只能查、插入、更新底座的活动和策略配置表，
+-- 不能删、不能改表结构、碰不到用户分库；故障注入器仍用自己的账号，互不复用
+CREATE USER IF NOT EXISTS 'agent_cfg'@'%' IDENTIFIED BY 'agent_cfg_dev_only';
+GRANT SELECT ON big_market.award TO 'agent_cfg'@'%';
+GRANT SELECT, INSERT, UPDATE ON big_market.raffle_activity TO 'agent_cfg'@'%';
+GRANT SELECT, INSERT, UPDATE ON big_market.raffle_activity_count TO 'agent_cfg'@'%';
+GRANT SELECT, INSERT, UPDATE ON big_market.raffle_activity_sku TO 'agent_cfg'@'%';
+GRANT SELECT, INSERT, UPDATE ON big_market.strategy TO 'agent_cfg'@'%';
+GRANT SELECT, INSERT, UPDATE ON big_market.strategy_award TO 'agent_cfg'@'%';
+GRANT SELECT, INSERT, UPDATE ON big_market.strategy_rule TO 'agent_cfg'@'%';
+GRANT SELECT, INSERT, UPDATE ON big_market.rule_tree TO 'agent_cfg'@'%';
+GRANT SELECT, INSERT, UPDATE ON big_market.rule_tree_node TO 'agent_cfg'@'%';
+GRANT SELECT, INSERT, UPDATE ON big_market.rule_tree_node_line TO 'agent_cfg'@'%';
 FLUSH PRIVILEGES;
 
 USE agent_adapter;
@@ -147,3 +161,21 @@ CREATE TABLE IF NOT EXISTS agent_inject_undo (
   original     VARCHAR(256) NULL,
   create_time  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
 ) COMMENT='故障注入撤销记录';
+
+-- Copilot 建的活动（plan-phase2.md M11、D3、D4）：Copilot 只能管理这里登记过的活动。
+-- config_hash 是活动全部配置行（不含随抽奖变化的剩余库存）的内容哈希，当 expectedRevision 用，也是每分钟比对的基线；
+-- table_cells 是装配后查找表里每个奖品的格子数，用来发现有人绕过系统改了 Redis 概率表
+CREATE TABLE IF NOT EXISTS agent_strategy_config (
+  activity_id   BIGINT       NOT NULL PRIMARY KEY,
+  strategy_id   BIGINT       NOT NULL UNIQUE,
+  state         VARCHAR(16)  NOT NULL COMMENT 'ACTIVE / CLOSED',
+  config_hash   CHAR(64)     NOT NULL,
+  table_cells   JSON         NULL,
+  award_extras  JSON         NOT NULL COMMENT '底座表里没有的奖品信息：成本区间、是否高价值',
+  created_by    VARCHAR(64)  NOT NULL,
+  run_id        VARCHAR(64)  NOT NULL,
+  drift         VARCHAR(512) NULL COMMENT '最近一次比对发现的不一致；一致时为空',
+  checked_at    DATETIME(3)  NULL,
+  create_time   DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  update_time   DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+) COMMENT='Copilot 管理的活动';
