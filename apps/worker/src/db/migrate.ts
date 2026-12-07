@@ -294,6 +294,35 @@ const MIGRATIONS: { id: number; name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    id: 7,
+    name: "risk_action_decision",
+    sql: `
+      -- 风控研判的处置审批（plan-phase2.md M16；design §研判与处置）：每次签字 / 驳回 / 超时 / 执行 / 撤销一行
+      --   SIGNED   会签的第一个签字（还差人），members 在这一刻锁定
+      --   APPROVED 签够了并执行成功（名单写进去了 / RCA 建好了 / 策略调整已记录）
+      --   FAILED   签够了但命令网关没执行成（例如黑名单装不下），可以改选成员后重新审批
+      --   REJECTED / EXPIRED 终态；REVOKED 撤销已执行的名单
+      CREATE TABLE IF NOT EXISTS risk_action_decision (
+        id              bigserial PRIMARY KEY,
+        run_id          text NOT NULL REFERENCES agent_run(run_id) ON DELETE CASCADE,
+        action_id       text NOT NULL,
+        action_type     text NOT NULL,
+        decision        text NOT NULL,
+        approver        text NOT NULL,
+        members         jsonb NOT NULL DEFAULT '[]'::jsonb,
+        excluded        jsonb NOT NULL DEFAULT '[]'::jsonb,
+        idempotency_key text,
+        ticket_id       text,
+        result_status   text,
+        result_message  text,
+        result_detail   jsonb,
+        at              timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS risk_action_decision_run_idx ON risk_action_decision (run_id, action_id, id);
+      CREATE INDEX IF NOT EXISTS agent_run_agent_idx ON agent_run (agent, created_at DESC);
+    `,
+  },
 ];
 
 export async function migrate(pool: pg.Pool): Promise<number[]> {

@@ -2,7 +2,15 @@ import { createServer } from "node:http";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AgentAdapterClient, BigMarketCommandPort, BigMarketCopilotPort, createBigMarketReadPort } from "@marketpilot/adapter-big-market";
+import {
+  AgentAdapterClient,
+  BigMarketAcquisitionPort,
+  BigMarketCommandPort,
+  BigMarketCopilotPort,
+  BigMarketRiskBatchPort,
+  BigMarketRiskSignalPort,
+  createBigMarketReadPort,
+} from "@marketpilot/adapter-big-market";
 import { FakeReadPort, loadOntologyYaml } from "@marketpilot/adapter-fake";
 import { BreakerRegistry } from "@marketpilot/harness";
 import { loadOntology } from "@marketpilot/operators";
@@ -18,6 +26,8 @@ import { incidentTriggerLoop, releaseIncidentClaim } from "./incident-trigger.js
 import { createKnowledge } from "./knowledge.js";
 import { createModelFactory, ModelLedger } from "./models.js";
 import { RunQueue } from "./queue.js";
+import { opinionSamplePort } from "./risk-opinion.js";
+import { riskTriggerLoop } from "./risk-trigger.js";
 import { initTelemetry } from "./telemetry.js";
 
 // worker 进程（plan.md M7 / M8）：从 Redis Stream 领 run → 持租约执行 → reaper 补投丢失的 run；
@@ -49,6 +59,17 @@ const adapter = AgentAdapterClient.fromEnv(env);
 const bigMarketPort = adapter ? createBigMarketReadPort(adapter) : null;
 // Copilot 只接真实底座：读配置走 agent-adapter，写配置走命令网关（验票 + 幂等）
 const copilotPorts = adapter ? { config: new BigMarketCopilotPort(adapter), commands: new BigMarketCommandPort(adapter) } : null;
+// 风控研判（plan-phase2.md M16）：只读端口；舆情样本直接查本库的 opinion_text
+const riskPorts =
+  adapter && bigMarketPort
+    ? {
+        batch: new BigMarketRiskBatchPort(adapter),
+        signal: new BigMarketRiskSignalPort(adapter),
+        acquisition: new BigMarketAcquisitionPort(adapter),
+        read: bigMarketPort,
+        opinion: opinionSamplePort(pool),
+      }
+    : null;
 
 const ledger = ModelLedger.fromEnv(pool, env);
 const models = createModelFactory(env, ledger);
@@ -78,6 +99,7 @@ const deps: ExecutorDeps = {
   breakers: new BreakerRegistry(),
   modelFor: (run) => models.modelFor(run.runId, run.agent),
   copilotFor: () => copilotPorts,
+  riskPorts,
   ...(knowledge ? { knowledge: { port: knowledge.port, rcaTool: env["KB_RCA_TOOL"] !== "off", refreshRules: (id: string) => knowledge.refreshRules(id) } } : {}),
   portFor: async (run) => {
     if (!run.datasetId) {
@@ -158,6 +180,11 @@ const triggerLoop =
   env["OPINION_RCA_TRIGGER"] === "off"
     ? Promise.resolve()
     : incidentTriggerLoop({ redis, conn: triggerConn, runs, queue, pool, owner, log: (m, e) => log(m, e), stopped: () => draining }).catch((err: unknown) => log("舆情触发循环退出", { err: String(err) }));
+// 活动信号告警 → 风控研判（plan-phase2.md M16）：RISK_AUTO_TRIGGER=off 时只能在风控台手动发起
+const riskLoop =
+  env["RISK_AUTO_TRIGGER"] === "off" || !riskPorts
+    ? Promise.resolve()
+    : riskTriggerLoop({ redis, runs, queue, log: (m, e) => log(m, e), stopped: () => draining }).catch((err: unknown) => log("研判触发循环退出", { err: String(err) }));
 log("worker 已启动", { owner, concurrency, model: models.name, realBase: adapter?.baseUrl ?? null, knowledge: knowledge?.mode ?? "off", rcaKnowledgeTool: Boolean(knowledge) && env["KB_RCA_TOOL"] !== "off" });
 
 async function shutdown(signal: string): Promise<void> {
@@ -168,7 +195,7 @@ async function shutdown(signal: string): Promise<void> {
   clearInterval(cleaner);
   if (kbRefresh) clearInterval(kbRefresh);
   drain.abort(new Error(signal));
-  await Promise.race([Promise.allSettled([...loops, triggerLoop]), new Promise((r) => setTimeout(r, 20_000))]);
+  await Promise.race([Promise.allSettled([...loops, triggerLoop, riskLoop]), new Promise((r) => setTimeout(r, 20_000))]);
   triggerConn.disconnect();
   health.close();
   await telemetry.shutdown().catch(() => undefined);

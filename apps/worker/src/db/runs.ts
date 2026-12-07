@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { FaqReport, RcaReport, RunEvent, RunEventDraft, RunStatus, SubmitRunRequest } from "@marketpilot/contracts";
+import type { FaqReport, RcaReport, RiskBrief, RunEvent, RunEventDraft, RunStatus, SubmitRunRequest } from "@marketpilot/contracts";
 import type pg from "pg";
 
 // agent_run / run_event 仓库：gateway 提交和订阅、worker 领取和收尾都用它
@@ -82,6 +82,12 @@ export class RunRepo {
     return r.rows[0] ? toRun(r.rows[0]) : undefined;
   }
 
+  // 风控研判等其他 Agent 的 run 列表
+  async listRecentByAgent(agent: string, limit = 20): Promise<RunRow[]> {
+    const r = await this.pool.query("SELECT * FROM agent_run WHERE agent = $1 ORDER BY created_at DESC LIMIT $2", [agent, limit]);
+    return r.rows.map(toRun);
+  }
+
   async listRecent(limit = 20): Promise<RunRow[]> {
     // 排查台只列 RCA 的 run；Copilot 的会话由 CopilotSessionRepo 列
     const r = await this.pool.query("SELECT * FROM agent_run WHERE agent = 'rca' ORDER BY created_at DESC LIMIT $1", [limit]);
@@ -114,7 +120,7 @@ export class RunRepo {
   }
 
   // 收尾：同样受 fence 保护，旧 worker 写不进来
-  async finish(l: Lease, status: RunStatus, fields: { report?: RcaReport | FaqReport; stats?: RunRow["stats"]; error?: string }): Promise<boolean> {
+  async finish(l: Lease, status: RunStatus, fields: { report?: RcaReport | FaqReport | RiskBrief; stats?: RunRow["stats"]; error?: string }): Promise<boolean> {
     const r = await this.pool.query(
       `UPDATE agent_run
          SET status = $4, report = $5, stats = $6, error = $7, lease_owner = NULL, lease_until = NULL,
