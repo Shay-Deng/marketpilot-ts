@@ -121,29 +121,56 @@ function fallbackAwardIds(d: StrategyDraft): Set<number> {
 
 // 最坏成本（分）：有库存的奖品全部按最高成本发完；权重档位每人最多命中一次、不受库存限制；
 // 兜底奖品按每次抽奖都拿到最贵的那个算
-export function worstCaseCostFen(
-  d: StrategyDraft,
-  ctx: Pick<DraftValidationContext, "participants" | "maxDrawsPerUser">,
-): number {
+export interface WorstCaseBreakdown {
+  stockedFen: number;
+  weightTierFen: number;
+  fallbackFen: number;
+  // 兜底按多少次抽奖算（人数 × 每人最多次数）
+  draws: number;
+  fallbackMaxFen: number;
+  totalFen: number;
+}
+
+export function worstCaseBreakdown(d: StrategyDraft, ctx: Pick<DraftValidationContext, "participants" | "maxDrawsPerUser">): WorstCaseBreakdown {
   const maxCost = new Map(d.awards.map((a) => [a.awardId, a.costFen.maxFen]));
   const fallback = fallbackAwardIds(d);
-  let worst = 0;
-  for (const a of d.awards) if (!fallback.has(a.awardId)) worst += a.stock * a.costFen.maxFen;
+  let stockedFen = 0;
+  for (const a of d.awards) if (!fallback.has(a.awardId)) stockedFen += a.stock * a.costFen.maxFen;
+  let weightTierFen = 0;
   for (const t of d.weightTiers) {
     if (t.threshold > ctx.maxDrawsPerUser) continue;
-    worst += ctx.participants * Math.max(0, ...t.awardIds.map((id) => maxCost.get(id) ?? 0));
+    weightTierFen += ctx.participants * Math.max(0, ...t.awardIds.map((id) => maxCost.get(id) ?? 0));
   }
-  const fallbackMax = Math.max(0, ...[...fallback].map((id) => maxCost.get(id) ?? 0));
-  worst += ctx.participants * ctx.maxDrawsPerUser * fallbackMax;
-  return worst;
+  const fallbackMaxFen = Math.max(0, ...[...fallback].map((id) => maxCost.get(id) ?? 0));
+  const draws = ctx.participants * ctx.maxDrawsPerUser;
+  const fallbackFen = draws * fallbackMaxFen;
+  return { stockedFen, weightTierFen, fallbackFen, draws, fallbackMaxFen, totalFen: stockedFen + weightTierFen + fallbackFen };
+}
+
+export function worstCaseCostFen(d: StrategyDraft, ctx: Pick<DraftValidationContext, "participants" | "maxDrawsPerUser">): number {
+  return worstCaseBreakdown(d, ctx).totalFen;
 }
 
 const yuan = (fen: number) => Math.round(fen / 100).toLocaleString("en-US");
 
 function checkBudget(d: StrategyDraft, ctx: DraftValidationContext, push: Push) {
-  const worst = worstCaseCostFen(d, ctx);
-  if (worst > ctx.budgetFen) {
-    push("V3", "BUDGET_EXCEEDED", "ERROR", "awards", `最坏成本约 ${yuan(worst)} 元，超过预算 ${yuan(ctx.budgetFen)} 元`);
+  const b = worstCaseBreakdown(d, ctx);
+  if (b.totalFen > ctx.budgetFen) {
+    // 报错里给出构成和代码算好的上限，模型照着改，不用自己算
+    const room = ctx.budgetFen - b.stockedFen - b.weightTierFen;
+    const cap = room > 0 ? Math.floor(room / b.draws) : 0;
+    const hint =
+      b.fallbackFen > 0 && cap >= 1
+        ? `要在预算内：兜底奖品的最高成本（costFen.maxFen，以及规则树兜底节点的积分上限 creditMax）不能超过 ${cap} 分，或者减少有库存奖品的库存`
+        : "要在预算内：减少有库存奖品的库存或换成本更低的奖品";
+    push(
+      "V3",
+      "BUDGET_EXCEEDED",
+      "ERROR",
+      "awards",
+      `最坏成本约 ${yuan(b.totalFen)} 元，超过预算 ${yuan(ctx.budgetFen)} 元（有库存奖品发完 ${yuan(b.stockedFen)} 元` +
+        `${b.weightTierFen ? `，权重档位 ${yuan(b.weightTierFen)} 元` : ""}，兜底按 ${b.draws.toLocaleString("en-US")} 次抽奖每次 ${b.fallbackMaxFen} 分算 ${yuan(b.fallbackFen)} 元）。${hint}`,
+    );
   }
   if (d.weightTiers.length > 0) {
     push(

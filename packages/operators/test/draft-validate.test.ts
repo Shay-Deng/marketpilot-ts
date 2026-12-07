@@ -1,6 +1,6 @@
 import type { StrategyDraft, ValidationIssue } from "@marketpilot/contracts";
 import { describe, expect, it } from "vitest";
-import { validateDraft, worstCaseCostFen } from "../src/index.js";
+import { validateDraft, worstCaseBreakdown, worstCaseCostFen } from "../src/index.js";
 import { CTX, goodDraft } from "./fixtures/drafts.js";
 
 // 配置 Copilot 的确定性校验 V1–V7（design.md §确定性校验器；plan-phase2.md M10）
@@ -100,6 +100,14 @@ describe("V3 预算", () => {
     const issue = r.issues.find((i) => i.code === "BUDGET_EXCEEDED");
     expect(issue?.severity).toBe("ERROR");
     expect(issue?.message).toContain("2,016,000");
+    // 构成和可执行的上限：(100 万元 − 1.6 万元) / 200 万次 = 49 分
+    expect(issue?.message).toContain("有库存奖品发完 16,000 元");
+    expect(issue?.message).toContain("不能超过 49 分");
+  });
+
+  it("最坏成本构成", () => {
+    const b = worstCaseBreakdown(goodDraft(), CTX);
+    expect(b).toEqual({ stockedFen: 1_600_000, weightTierFen: 0, fallbackFen: 200_000_000, draws: 2_000_000, fallbackMaxFen: 100, totalFen: 201_600_000 });
   });
 
   it("权重档位抽中的奖品不扣库存：按每人最多命中一次计入最坏成本，并提示", () => {
