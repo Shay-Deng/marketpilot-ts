@@ -221,6 +221,9 @@ importers:
       '@marketpilot/adapter-big-market':
         specifier: workspace:*
         version: link:../../packages/adapter-big-market
+      '@marketpilot/adapter-fake':
+        specifier: workspace:*
+        version: link:../../packages/adapter-fake
       '@marketpilot/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -230,6 +233,15 @@ importers:
       '@marketpilot/harness':
         specifier: workspace:*
         version: link:../../packages/harness
+      '@marketpilot/knowledge':
+        specifier: workspace:*
+        version: link:../../packages/knowledge
+      '@marketpilot/operators':
+        specifier: workspace:*
+        version: link:../../packages/operators
+      '@marketpilot/opinion':
+        specifier: workspace:*
+        version: link:../../packages/opinion
       '@marketpilot/simulator':
         specifier: workspace:*
         version: link:../../tools/simulator
@@ -249,18 +261,46 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
-      '@marketpilot/adapter-fake':
-        specifier: workspace:*
-        version: link:../../packages/adapter-fake
       '@marketpilot/agents-rca':
         specifier: workspace:*
         version: link:../../packages/agents/rca
-      '@marketpilot/operators':
-        specifier: workspace:*
-        version: link:../../packages/operators
       '@opentelemetry/sdk-trace':
         specifier: ^3.1.1
         version: 3.1.1(@opentelemetry/api@1.10.0)
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
+
+  apps/opinion:
+    dependencies:
+      '@marketpilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@marketpilot/harness':
+        specifier: workspace:*
+        version: link:../../packages/harness
+      '@marketpilot/knowledge':
+        specifier: workspace:*
+        version: link:../../packages/knowledge
+      '@marketpilot/operators':
+        specifier: workspace:*
+        version: link:../../packages/operators
+      '@marketpilot/opinion':
+        specifier: workspace:*
+        version: link:../../packages/opinion
+      '@marketpilot/worker':
+        specifier: workspace:*
+        version: link:../worker
+      ioredis:
+        specifier: ^6.1.0
+        version: 6.1.0(supports-color@7.2.0)
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
@@ -334,6 +374,9 @@ importers:
       '@marketpilot/agents-copilot':
         specifier: workspace:*
         version: link:../../packages/agents/copilot
+      '@marketpilot/agents-faq':
+        specifier: workspace:*
+        version: link:../../packages/agents/faq
       '@marketpilot/agents-rca':
         specifier: workspace:*
         version: link:../../packages/agents/rca
@@ -343,9 +386,15 @@ importers:
       '@marketpilot/harness':
         specifier: workspace:*
         version: link:../../packages/harness
+      '@marketpilot/knowledge':
+        specifier: workspace:*
+        version: link:../../packages/knowledge
       '@marketpilot/operators':
         specifier: workspace:*
         version: link:../../packages/operators
+      '@marketpilot/opinion':
+        specifier: workspace:*
+        version: link:../../packages/opinion
       '@marketpilot/simulator':
         specifier: workspace:*
         version: link:../../tools/simulator
@@ -373,6 +422,9 @@ importers:
       pg:
         specifier: ^8.23.1
         version: 8.23.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/pg':
         specifier: ^8.23.1
@@ -424,6 +476,18 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/agents/faq:
+    dependencies:
+      '@marketpilot/contracts':
+        specifier: workspace:*
+        version: link:../../contracts
+      '@marketpilot/harness':
+        specifier: workspace:*
+        version: link:../../harness
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   packages/agents/rca:
     dependencies:
       '@langchain/core':
@@ -465,6 +529,9 @@ importers:
       '@marketpilot/agents-copilot':
         specifier: workspace:*
         version: link:../agents/copilot
+      '@marketpilot/agents-faq':
+        specifier: workspace:*
+        version: link:../agents/faq
       '@marketpilot/agents-rca':
         specifier: workspace:*
         version: link:../agents/rca
@@ -474,9 +541,15 @@ importers:
       '@marketpilot/harness':
         specifier: workspace:*
         version: link:../harness
+      '@marketpilot/knowledge':
+        specifier: workspace:*
+        version: link:../knowledge
       '@marketpilot/operators':
         specifier: workspace:*
         version: link:../operators
+      '@marketpilot/opinion':
+        specifier: workspace:*
+        version: link:../opinion
       '@marketpilot/simulator':
         specifier: workspace:*
         version: link:../../tools/simulator
@@ -503,6 +576,28 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/knowledge:
+    dependencies:
+      '@marketpilot/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@marketpilot/operators':
+        specifier: workspace:*
+        version: link:../operators
+      java-parser:
+        specifier: 3.0.1
+        version: 3.0.1
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
+
   packages/operators:
     dependencies:
       '@marketpilot/contracts':
@@ -518,6 +613,31 @@ importers:
       '@vitest/coverage-v8':
         specifier: ^5.1.2
         version: 5.1.2(vitest@5.1.2)
+
+  packages/opinion:
+    dependencies:
+      '@marketpilot/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@marketpilot/harness':
+        specifier: workspace:*
+        version: link:../harness
+      '@marketpilot/knowledge':
+        specifier: workspace:*
+        version: link:../knowledge
+      '@marketpilot/operators':
+        specifier: workspace:*
+        version: link:../operators
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
 
   tools/loadtest: {}
 
@@ -565,6 +685,21 @@ packages:
 
   '@cfworker/json-schema@4.1.7':
     resolution: {integrity: sha512-X/SpuO5UlfOsqkKSBKSlBUjp7oO22MspkhhqeaoU8aKOF6m8SR5Lue0kX/jujURN4xEvHa0ntWA2V3/DmXqN6w==}
+
+  '@chevrotain/cst-dts-gen@11.0.3':
+    resolution: {integrity: sha512-BvIKpRLeS/8UbfxXxgC33xOumsacaeCKAjAeLyOn7Pcp95HiRbrpl14S+9vaZLolnbssPIUuiUd8IvgkRyt6NQ==}
+
+  '@chevrotain/gast@11.0.3':
+    resolution: {integrity: sha512-+qNfcoNk70PyS/uxmj3li5NiECO+2YKZZQMbmjTqRI3Qchu8Hig/Q9vgkHpI3alNjr7M+a2St5pw5w5F6NL5/Q==}
+
+  '@chevrotain/regexp-to-ast@11.0.3':
+    resolution: {integrity: sha512-1fMHaBZxLFvWI067AVbGJav1eRY7N8DDvYCTwGBiE/ytKBgP8azTdgyrKyWZ9Mfh09eHWb5PgTSO8wi7U824RA==}
+
+  '@chevrotain/types@11.0.3':
+    resolution: {integrity: sha512-gsiM3G8b58kZC2HaWR50gu6Y1440cHiJ+i3JUvcp/35JchYejb2+5MVeJK0iKThYpAa/P2PYFV4hoi44HD+aHQ==}
+
+  '@chevrotain/utils@11.0.3':
+    resolution: {integrity: sha512-YslZMgtJUyuMbZ+aKvfF3x1f5liK4mWNxghFRv7jqRR9C3R3fAOGTTKvxXDa2Y1s9zSbcpuO0cAxDYsc9SrXoQ==}
 
   '@esbuild/aix-ppc64@0.28.2':
     resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
@@ -1449,6 +1584,14 @@ packages:
     resolution: {integrity: sha512-oKnbhFyRIXpUuez8iBMmyEa4nbj4IOQyuhc/wy9kY7/WVPcwIO9VA668Pu8RkO7+0G76SLROeyw9CpQ061i4mA==}
     engines: {node: '>=10'}
 
+  chevrotain-allstar@0.3.1:
+    resolution: {integrity: sha512-b7g+y9A0v4mxCW1qUhf3BSVPg+/NvGErk/dOkrDaHA0nQIQGAtrOjlX//9OQtRlSCy+x9rfB5N8yC71lH1nvMw==}
+    peerDependencies:
+      chevrotain: ^11.0.0
+
+  chevrotain@11.0.3:
+    resolution: {integrity: sha512-ci2iJH6LeIkvP9eJW6gpueU8cnZhv85ELY8w8WiFtNjMHA5ad6pQLaJo9mEly/9qUyCpvqX8/POVUTf18/HFdw==}
+
   circular-json-for-egg@1.0.0:
     resolution: {integrity: sha512-BzMR1dg0+YqcFoMETHq0gFeQNNKliXI1Oe+C0nx/4npLaohsR7/Oj3UFht65MLwF7zs6x13gOr+f4+JeYni6vw==}
 
@@ -1728,6 +1871,9 @@ packages:
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
 
+  java-parser@3.0.1:
+    resolution: {integrity: sha512-sDIR7u9b7O2JViNUxiZRhnRz7URII/eE7g2B+BmGxDeS6Ex3OYAcCyz5oh0H4LQ+hL/BS8OJTz8apMy9xtGmrQ==}
+
   js-tiktoken@1.0.21:
     resolution: {integrity: sha512-biOj/6M5qdgx5TKjDnFT1ymSpM5tbd3ylwDtrQvFQSu0Z7bBYko2dF+W/aUkXUPuk6IVpRxk/3Q2sHOzGlS36g==}
 
@@ -1854,8 +2000,17 @@ packages:
     resolution: {integrity: sha512-iPZK6eYjbxRu3uB4/WZ3EsEIMJFMqAoopl3R+zuq0UjcAm/MO6KCweDgPfP3elTztoKP3KtnVHxTn2NHBSDVUw==}
     engines: {node: '>=10'}
 
+  lodash-es@4.17.21:
+    resolution: {integrity: sha512-mKnC+QJ9pWVzv+C4/U3rRsHapFfHvQFoFB92e52xeyGMcX6/OlIl78je1u8vePzYZSkkogMPJ2yjxxsb89cxyw==}
+
+  lodash-es@4.18.1:
+    resolution: {integrity: sha512-J8xewKD/Gk22OZbhpOVSwcs60zhd95ESDwezOFuA3/099925PdHJ7OFHNTGtajL3AlZkykD32HykiMo+BIBI8A==}
+
   lodash.camelcase@4.3.0:
     resolution: {integrity: sha512-TwuEnCnxbc3rAvhf/LbG7tJUDzhqXyFnv3dtzLOPgCG/hODL7WFnsbwktkD7yUV0RrreP/l1PALq/YSg6VvjlA==}
+
+  lodash@4.17.21:
+    resolution: {integrity: sha512-v2kDEe57lecTulaDIuNTPy3Ry4gLGJ6Z1O3vE1krgXZNrsQ+LFTGHVxVjcXPs17LhbZVGedAJv8XZ1tvj5FvSg==}
 
   long@5.3.2:
     resolution: {integrity: sha512-mNAgZ1GmyNhD7AuqnTG3/VQ26o760+ZYBPKjPvugO8+nLbYfX6TVpJPseBvopbdY+qpZ/lKUnmEc1LeZYS3QAA==}
@@ -2386,6 +2541,23 @@ snapshots:
       keyv: 5.6.0
 
   '@cfworker/json-schema@4.1.7': {}
+
+  '@chevrotain/cst-dts-gen@11.0.3':
+    dependencies:
+      '@chevrotain/gast': 11.0.3
+      '@chevrotain/types': 11.0.3
+      lodash-es: 4.17.21
+
+  '@chevrotain/gast@11.0.3':
+    dependencies:
+      '@chevrotain/types': 11.0.3
+      lodash-es: 4.17.21
+
+  '@chevrotain/regexp-to-ast@11.0.3': {}
+
+  '@chevrotain/types@11.0.3': {}
+
+  '@chevrotain/utils@11.0.3': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true
@@ -3138,6 +3310,20 @@ snapshots:
       ansi-styles: 4.3.0
       supports-color: 7.2.0
 
+  chevrotain-allstar@0.3.1(chevrotain@11.0.3):
+    dependencies:
+      chevrotain: 11.0.3
+      lodash-es: 4.18.1
+
+  chevrotain@11.0.3:
+    dependencies:
+      '@chevrotain/cst-dts-gen': 11.0.3
+      '@chevrotain/gast': 11.0.3
+      '@chevrotain/regexp-to-ast': 11.0.3
+      '@chevrotain/types': 11.0.3
+      '@chevrotain/utils': 11.0.3
+      lodash-es: 4.17.21
+
   circular-json-for-egg@1.0.0: {}
 
   cliui@8.0.1:
@@ -3439,6 +3625,12 @@ snapshots:
 
   isexe@2.0.0: {}
 
+  java-parser@3.0.1:
+    dependencies:
+      chevrotain: 11.0.3
+      chevrotain-allstar: 0.3.1(chevrotain@11.0.3)
+      lodash: 4.17.21
+
   js-tiktoken@1.0.21:
     dependencies:
       base64-js: 1.5.1
@@ -3530,7 +3722,13 @@ snapshots:
     dependencies:
       p-locate: 5.0.0
 
+  lodash-es@4.17.21: {}
+
+  lodash-es@4.18.1: {}
+
   lodash.camelcase@4.3.0: {}
+
+  lodash@4.17.21: {}
 
   long@5.3.2: {}
 

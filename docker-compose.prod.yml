@@ -83,6 +83,22 @@ services:
       start_period: 60s
       retries: 3
 
+  # 舆情快路径（plan-phase2.md M15）：文本流消费者 + 突发检测；单实例够用（文本流峰值百条/秒），加实例靠消费组扩容，检测任务靠 Redis 锁只在一个实例上算
+  opinion:
+    <<: *app
+    command: ["node", "--import", "tsx", "apps/opinion/src/main.ts"]
+    environment:
+      <<: *app-env
+    deploy:
+      replicas: ${OPINION_REPLICAS:-1}
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3003/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 90s
+      retries: 3
+
   web:
     build:
       context: .
