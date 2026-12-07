@@ -113,14 +113,14 @@
 - eval：Copilot 用例集 + 门禁（3 轮收敛率 ≥ 95%）
 - **验收**：一句话需求 → 反问 → 草案 → 审批 → 底座里出现新活动、装配完成、回读一致；用新活动在抽奖页能真的抽；对运行中活动改概率被网关拒绝；重复提交同一草案只执行一次
 
-### M12 风控中台 mock + 行为模拟器
+### M12 风控中台 mock + 行为模拟器【2026-12-07 已下架，代码见标签 archive/risk-agent-m12-m16】
 - agent-adapter：`risk_profile`、`risk_change_log`、`risk_gang`、拉新计划表，"从中台系统中读取风控结果"接口和拉新计划只读接口
 - contracts：`RiskSignalPort`、`AcquisitionPort`
 - `tools/simulator`：行为模拟器（普通用户、团伙、地推，按剧本 R1–R5 生成并真实调用底座抽奖接口），同时扮演中台写画像和变更流水
 - 演示页的注入区加 R1–R5（和 F1–F7 一样按按钮注入，不做 7×24 持续流量，见 D7）
 - **验收**：每个剧本生成后，中台接口能按 seq 增量拉到变更；过期、撤销也是一条变更；F7 照旧通过
 
-### M13 实时指标流水线（RocketMQ）
+### M13 实时指标流水线（RocketMQ）【2026-12-07 已下架，代码见标签 archive/risk-agent-m12-m16】
 - `docker-compose.stream.yml`：RocketMQ（namesrv + broker + proxy）、第二个 canal-server（RocketMQ 模式，只订阅中奖记录表）
 - `apps/stream`：SimpleConsumer 批量拉取、预聚合、风险名单本地内存、按事件时间分桶、刷 Redis 成功才 ack、死信、积压告警与降级
 - operators（先写单测）：三个活动信号、二项检验
@@ -141,7 +141,7 @@
 - 告警写 incident（同一突发只算一个），"未到账"突发时对代表用户触发 RCA
 - **验收**：macro-F1 ≥ 0.85、前两级处理 ≥ 85%；突发召回 ≥ 95%、延迟 ≤ 5 分钟；同一 incident 只触发一次 RCA
 
-### M16 研判 Agent + 处置审批
+### M16 研判 Agent + 处置审批【2026-12-07 已下架，代码见标签 archive/risk-agent-m12-m16】
 - `agents/risk`：唤醒包、基础证据（代码算）、假设 ⇄ 取证、`RiskBrief`、输出校验（独立证据类型数）、置信度和紧急程度由代码填
 - 命令网关：`ADD_TO_RISK_LIST` / `REMOVE_FROM_RISK_LIST`（生效方式看 D5）；处置记录 `activity_risk_action` 带依据快照
 - web：风控台（告警列表、研判过程、批量审批卡）
@@ -149,9 +149,9 @@
 - **验收**：R1–R5 结论准确率 ≥ 85%、处置精确率 ≥ 95%、R2 / R5 误伤 ≤ 1%；审批后名单生效、可撤销
 
 ### M17 收尾与上线
-- 风控申诉、生成内容审核（敏感词表 + 审核模型），时间不够就写进已知局限
-- 项目说明页、README 演示指南补上三个 Agent
-- 本机全量回归 → 部署（含 stream 叠加层）→ 线上验收
+- 生成内容审核（敏感词表 + 审核模型），时间不够就写进已知局限（风控申诉随风控下架取消）
+- 项目说明页、README 演示指南补上 Copilot、知识检索、舆情（风控研判已下架）
+- 本机全量回归 → 部署（stream 叠加层已随风控下架删除）→ 线上验收
 - 简历第二个项目的数字全部换成实测值
 
 ---

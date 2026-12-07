@@ -1629,3 +1629,47 @@ node scripts/raffle-smoke.mjs http://127-0-0-1.sslip.io:8080 <员工码>   # 预
 ```
 - 浏览器打开 http://127-0-0-1.sslip.io:8080 和 http://raffle.127-0-0-1.sslip.io:8080 。
 - 抽奖页和项目说明页是 Caddy 挂载的静态文件，改完刷新就生效，不用重建镜像。
+
+## 风控研判下架（2026-12-07，本机已完成，线上未动）
+
+你的决定：风控研判 Agent 和这个场景不搭（主线是"用户说结果不对 → Agent 取证排查 → 补发"），整块下架。M12、M13、M16 三层全删。删之前打了 git 标签 `archive/risk-agent-m12-m16`，要恢复从这个标签取。
+
+### 删掉的
+- **M16 研判 Agent + 处置审批**：
+  - `packages/agents/risk`，contracts 的 `risk-brief`，operators 的 `risk-judgement`。
+  - gateway 的研判接口，worker 的研判执行和告警自动唤醒，舆情样本端口。
+  - 风控评测（`eval:risk`）、`accept-risk`，以及 CI 和回归脚本里的风控门禁。
+  - Java 的批次读接口、名单写命令（`ADD_TO_RISK_LIST` / `REMOVE_FROM_RISK_LIST`）、黑名单规则改写、过期任务、`probe-draw`。
+  - `activity_risk_action` 表。
+- **M12 风控中台 mock + 行为剧本 R1–R5**：
+  - "风控研判"整个标签页，gateway 的 `/risk/*`，contracts 的 `risk`。
+  - Java 的中台接口和 R1–R5 剧本（含 R4 改权重档位和它的撤销分支）。
+  - `mock_platform` 库的建表语句，`accept-risk-platform`。
+- **M13 实时指标流水线**：
+  - `apps/stream`、`docker-compose.stream.yml`（RocketMQ、第二个 Canal）、`deploy/stream`。
+  - operators 的 `activity-signals`，Java 的活动画像接口。
+  - `accept-stream`、`stream-loadtest`，`.env.example` 里的 `STREAM_*` 和 `RISK_AUTO_TRIGGER`。
+- **舆情**：不再往 `mp:alerts` 推告警（那个队列原来只给研判用）。舆情自己的突发检测和联动 RCA 不变。
+
+### 保留的
+- 排查演示的 F7（风控中台封号）。它用的是第一阶段的 `agent_risk_list` 表，和研判无关。
+- `agent_award_profile` 表。知识库还在用。
+
+### 偏离 / 处理方式
+- PG 迁移 7 原来建处置审批表，还没上过线，直接删掉了。
+  - 迁移脚本里注明 id 7 作废，新迁移从 8 开始。
+  - 本机库里还留着 7 号记录和那张空表，不影响运行。
+- `design.md` 的 Agent③ 只保留舆情快路径。风控相关小节标注"已下架，不实现"，原文留作设计记录。
+- `plan-phase2.md` 的 M12、M13、M16 标了已下架，M17 的部署项去掉了 stream 叠加层。
+- 本机：底座黑名单里研判写进去的账号，之前已全部撤销（172 条都是 REVOKED），底座里没有残留。
+- 本机：RocketMQ / canal-stream / stream 容器已删除。它们的数据卷没删。
+
+### 怎么验收
+```bash
+pnpm lint && pnpm typecheck && pnpm test           # 505 个用例全绿
+mvn -B -q -f java/agent-adapter/pom.xml test
+pnpm eval:quick && pnpm eval:copilot && pnpm eval:kb && pnpm eval:opinion
+node scripts/raffle-smoke.mjs http://127-0-0-1.sslip.io:8080 <员工码>
+```
+- 排查台侧栏剩 7 个标签：排查演示、舆情、活动配置、知识库、运营统计、历史、评测结果。
+- 登录后 `/api/risk/status` 返回 404。
