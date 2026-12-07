@@ -1963,6 +1963,19 @@ node scripts/accept-knowledge.mjs https://marketpilotai.top/api "$STAFF"
   - 生成内容审核（敏感词表 + 审核模型），做还是写进已知局限；
   - README 演示指南还停在第 1 阶段，要补 Copilot、知识检索、工单分诊；
   - 简历数字换成实测值。
-- **验收活动 900001** 留在线上，要不要清掉。只能改数据，不能改底座代码，清掉的方式是把它的结束时间改到现在。
+- ~~验收活动 900001 留在线上，要不要清掉~~ **已清掉（2026-12-07，用户要求）**，见下面"下线验收活动 900001"。
 - **旧的 `.env` 备份**：服务器上还有 5 个（`.bak-20261206135124`、`.bak-20261206140016`、`.bak-sslip`、`.bak-before-cv`、`.bak-before-phase2`），都是 root 600，里面有旧密钥，留不留由你定。
 - 模型 API key 演示后记得轮换。
+
+### 下线验收活动 900001（2026-12-07）
+- **做法**：走命令网关已有的 `ROLLBACK_STRATEGY_CONFIG`，没有手改数据库。
+  - 它把底座 `raffle_activity.state` 改成 `close`、配置行保留，删掉底座 Redis 里的活动缓存键，并把 Copilot 管理记录标为 CLOSED。
+  - 一次性脚本放进 gateway 容器里跑，用项目自己的 `issueTicket` 和 `BigMarketCommandPort`。签票据的密钥和 adapter 令牌都留在容器里，没出服务器。
+  - 先试执行，再签票据执行，脚本用完就删了。
+- **结果**：
+  - 试执行 ACCEPTED，执行 DONE，票据 `tk-e1c4b4f1…`。
+  - 幂等键 `copilot-rollback-900001`；审计表两行（试执行、执行），执行人 `ops-owner`。
+  - 回读：Copilot 管理状态 CLOSED，底座 `close`；`/healthz/deep` 正常。
+- **发现的缺口**：命令网关支持下线，但 gateway 和页面上都没有发起下线的入口（Copilot 的意图里也没有"下线"）。这次只能用一次性脚本。
+  - 要不要在「活动配置」页给 Copilot 建的活动加一个"下线"按钮（同样走审批卡 → 签票据 → 命令网关），待你决定。
+
