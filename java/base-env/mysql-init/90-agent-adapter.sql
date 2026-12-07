@@ -180,6 +180,28 @@ CREATE TABLE IF NOT EXISTS agent_strategy_config (
   update_time   DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
 ) COMMENT='Copilot 管理的活动';
 
+-- 奖品的成本和是否高价值（plan-phase2.md M13；design §实时行为流水线 算什么）：底座的 award 表里没有这两项。
+-- 实时指标流水线按它算发放成本、判断高价值档。Copilot 建的活动以 agent_strategy_config.award_extras 为准，这张表是其余活动（种子活动 100301）的默认值。
+-- 积分按 1 积分 = 1 分钱计
+CREATE TABLE IF NOT EXISTS agent_award_profile (
+  award_id      INT          NOT NULL PRIMARY KEY,
+  cost_min_fen  INT          NOT NULL,
+  cost_max_fen  INT          NOT NULL,
+  high_value    TINYINT      NOT NULL DEFAULT 0,
+  update_time   DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+) COMMENT='奖品成本与高价值标记（流水线用）';
+
+INSERT IGNORE INTO agent_award_profile (award_id, cost_min_fen, cost_max_fen, high_value) VALUES
+  (100, 0, 0, 0),
+  (101, 1, 100, 0),
+  (102, 500, 500, 0),
+  (103, 1000, 1000, 0),
+  (104, 2000, 2000, 1),
+  (105, 5000, 5000, 1),
+  (106, 3000, 3000, 1),
+  (107, 3000, 3000, 1),
+  (108, 1000, 1000, 1);
+
 -- ---------------------------------------------------------------------------------------------
 -- 外部系统的 mock（plan-phase2.md M12；design §风控中台接口与数据模型、§排除地推误伤）：
 -- 风控中台和增长 / 渠道系统都不是本项目的东西，大营销也没有。这里单独建一个库 mock_platform 扮演它们，
