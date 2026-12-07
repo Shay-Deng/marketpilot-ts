@@ -89,7 +89,7 @@
   .fb { border-top:1px solid var(--line-soft); padding:10px 0; font-size:13px; }
   .fb .q { color:var(--muted); font-size:12px; }
   .fb .st { font-size:11px; padding:1px 8px; border-radius:999px; margin-right:6px; border:1px solid; }
-  .fb .st.PROCESSING { background:rgba(245,184,75,.12); color:var(--hit); border-color:rgba(245,184,75,.3); } .fb .st.ANSWERED { background:rgba(61,214,140,.12); color:var(--ok); border-color:rgba(61,214,140,.3); }
+  .fb .st.PROCESSING { background:rgba(245,184,75,.12); color:var(--hit); border-color:rgba(245,184,75,.3); } .fb .st.ANSWERED { background:rgba(61,214,140,.12); color:var(--ok); border-color:rgba(61,214,140,.3); } .fb .st.MANUAL { background:rgba(120,150,255,.12); color:#9db0ff; border-color:rgba(120,150,255,.3); }
   .fb .a { margin-top:4px; color:var(--ink-2); }
   .fb .cite { margin-top:3px; color:var(--muted); font-size:12px; }
   .fbkind { display:flex; gap:6px; font-size:13px; margin:10px 0 4px; color:var(--ink-2); flex-wrap:wrap; }
@@ -405,7 +405,7 @@ async function guard(fn) {
 }
 
 async function useUser(u) {
-  state.fbDrawAt = null;
+  state.fbDrawAt = null; state.fbDrawRef = null;
   if (!validUser(u)) { say("用户 ID 只能是 3-32 位字母、数字、下划线", "err"); return; }
   state.userId = u; localStorage.setItem("bm_user", u); $("uid").value = u; say("");
   $("log").innerHTML = `<div class="empty">还没有抽奖记录</div>`;
@@ -493,9 +493,10 @@ function restoreDraws() {
 
 function renderDraw(d) {
   const t = new Date(d.at);
-  const hhmm = t.toTimeString().slice(0, 5);
+  // 精确到秒：同一分钟里抽了好几次也分得清是哪一次
+  const hms = t.toTimeString().slice(0, 8);
   const today = t.toDateString() === new Date().toDateString();
-  const when = today ? `今天 ${hhmm}` : `${t.getMonth() + 1}月${t.getDate()}日 ${hhmm}`;
+  const when = today ? `今天 ${hms}` : `${t.getMonth() + 1}月${t.getDate()}日 ${hms}`;
   const log = $("log");
   log.querySelector(".empty")?.remove();
   const div = document.createElement("div");
@@ -505,6 +506,8 @@ function renderDraw(d) {
     // 记下是哪一次抽奖：提交时换算成"多少秒之前"，客服只查这一次
     state.fbDrawAt = t.getTime();
     state.fbDrawAwardId = String(d.awardId);
+    // 这条抽奖记录的引用：同一次抽奖再提交，服务端返回原来那张工单
+    state.fbDrawRef = d.at;
     document.querySelector('input[name="fbKind"][value="RESULT"]').checked = true;
     $("fbText").value = `${when} 抽奖抽到了「${d.awardTitle}」，感觉结果不对，请帮忙查一下。`;
     $("fbCard").scrollIntoView({ behavior: "smooth", block: "center" });
@@ -537,11 +540,14 @@ async function refreshFeedback() {
   $("fbList").innerHTML = items.length ? "<h3 style='margin-top:14px'>我的反馈</h3>" + items.map((f) => `
     <div class="fb">
       <div class="q">${new Date(f.createdAt).toLocaleString()} · 编号 <code>${esc(f.feedbackId.slice(-8))}</code></div>
+      ${f.drawAt ? `<div class="q">针对 ${new Date(f.drawAt).toLocaleString()} 的那次抽奖</div>` : ""}
       <div>${esc(f.content)}</div>
-      <div class="a"><span class="st ${f.state}">${f.state === "PROCESSING" ? (f.kind === "RULES" ? "查规则中" : "核查中") : "已答复"}</span>${esc(f.reply)}</div>
+      <div class="a"><span class="st ${f.state}">${f.state === "PROCESSING" ? (f.kind === "RULES" ? "查规则中" : "核查中") : f.state === "MANUAL" ? "已转人工" : "已答复"}</span>${esc(f.reply)}</div>
       ${f.citations && f.citations.length ? `<div class="cite">依据：活动规则 ${f.citations.map((c) => esc(c.title)).join("；")}</div>` : ""}
     </div>`).join("") : "";
+  // 处理中 3 秒刷一次；转人工的等人工答复，15 秒刷一次
   if (items.some((f) => f.state === "PROCESSING")) fbTimer = setTimeout(() => refreshFeedback().catch(() => {}), 3000);
+  else if (items.some((f) => f.state === "MANUAL")) fbTimer = setTimeout(() => refreshFeedback().catch(() => {}), 15000);
 }
 
 $("fbBtn").onclick = async () => {
@@ -551,13 +557,14 @@ $("fbBtn").onclick = async () => {
   try {
     const drawAgoSec = state.fbDrawAt ? Math.max(0, Math.round((Date.now() - state.fbDrawAt) / 1000)) : undefined;
     const category = document.querySelector('input[name="fbKind"]:checked')?.value || "AUTO";
-    const f = await fbCall("POST", "", { userId: state.userId, activityId: String(ACTIVITY_ID), content, category, ...(drawAgoSec !== undefined && drawAgoSec <= 86400 ? { drawAgoSec, drawAwardId: state.fbDrawAwardId } : {}) });
+    const f = await fbCall("POST", "", { userId: state.userId, activityId: String(ACTIVITY_ID), content, category, ...(drawAgoSec !== undefined && drawAgoSec <= 86400 ? { drawAgoSec, drawAwardId: state.fbDrawAwardId, drawRef: state.fbDrawRef } : {}) });
     state.fbDrawAt = null;
+    state.fbDrawRef = null;
     const ids = [f.feedbackId, ...fbIds().filter((x) => x !== f.feedbackId)].slice(0, 10);
     localStorage.setItem(fbKey(), JSON.stringify(ids));
     $("fbText").value = "";
     document.querySelector('input[name="fbKind"][value="AUTO"]').checked = true;
-    say(f.kind === "RULES" ? "问题已提交，正在按活动规则给你答复" : "反馈已提交，客服核查后会在「我的反馈」里答复你", "ok");
+    say(f.deduplicated ? "这次抽奖已经反馈过了，答复见「我的反馈」" : f.kind === "RULES" ? "问题已提交，正在按活动规则给你答复" : "反馈已提交，客服核查后会在「我的反馈」里答复你", "ok");
     await refreshFeedback();
   } catch (e) { say(e.message || String(e), "err"); }
   finally { $("fbBtn").disabled = false; }

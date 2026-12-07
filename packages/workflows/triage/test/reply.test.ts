@@ -40,9 +40,19 @@ describe("给用户的答复", () => {
     expect(answered(null, "FIX_FIRST").reply).toContain("平台");
   });
 
-  it("转人工、分歧用例、补发失败、被驳回：转人工客服", () => {
+  it("转人工、分歧用例、补发失败、被驳回：转人工客服，只说答复会出现在这里，不承诺会联系", () => {
     for (const status of ["MANUAL", "REISSUE_FAILED", "REJECTED"] as const) {
-      expect(memberReply({ status, conclusion: "MANUAL", expectedCode: null, result: null, grouped: false }).reply).toContain("人工客服");
+      const r = memberReply({ status, conclusion: "MANUAL", expectedCode: null, result: null, grouped: false });
+      expect(r.state).toBe("MANUAL");
+      expect(r.reply).toContain("人工客服");
+      expect(r.reply).not.toContain("联系你");
     }
+  });
+
+  it("单独排查中：处理中；对不上抽奖记录：请用户在那一次抽奖上反馈", () => {
+    expect(memberReply({ status: "SOLO", conclusion: null, expectedCode: null, result: null, grouped: true }).state).toBe("PROCESSING");
+    const r = memberReply({ status: "NEED_DRAW", conclusion: null, expectedCode: null, result: null, grouped: true });
+    expect(r.reply).toContain("对结果有疑问");
+    expect(r.reply).not.toMatch(INTERNAL);
   });
 });

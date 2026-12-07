@@ -184,7 +184,7 @@ describe("gateway 端到端", () => {
     expect([user.role, staff.role]).toEqual(["user", "staff"]);
     expect((await fetch(`${base}/runs`, { headers: { cookie: user.cookie } })).status).toBe(403);
     expect((await fetch(`${base}/runs`, { headers: { cookie: staff.cookie } })).status).toBe(200);
-    // 运营后台 / 监控的 forward_auth 要员工权限，抽奖页登录即可
+    // 监控的 forward_auth 要员工权限，抽奖页登录即可
     expect((await fetch(`${base}/auth/check?role=staff`, { headers: { cookie: user.cookie } })).status).toBe(401);
     expect((await fetch(`${base}/auth/check`, { headers: { cookie: user.cookie } })).status).toBe(204);
     expect((await fetch(`${base}/auth/check?role=staff`, { headers: { cookie: staff.cookie } })).status).toBe(204);
@@ -196,7 +196,8 @@ describe("gateway 端到端", () => {
     });
     expect(fb.status).toBe(202);
     const v = (await fb.json()) as Record<string, unknown>;
-    expect(Object.keys(v).sort()).toEqual(["content", "createdAt", "feedbackId", "kind", "reply", "state"]);
+    // 只有自己写的内容、针对的抽奖、状态和答复：没有分诊信号、排查过程
+    expect(Object.keys(v).sort()).toEqual(["content", "createdAt", "deduplicated", "drawAt", "drawAwardId", "feedbackId", "kind", "reply", "state"]);
     expect(v["state"]).toBe("PROCESSING");
     expect((await fetch(`${base}/raffle/feedback/${String(v["feedbackId"])}?userId=guest_e2e01`, { headers: { cookie: user.cookie } })).status).toBe(200);
     expect((await fetch(`${base}/raffle/feedback/${String(v["feedbackId"])}?userId=guest_other`, { headers: { cookie: user.cookie } })).status).toBe(404);
@@ -207,6 +208,20 @@ describe("gateway 端到端", () => {
       body: JSON.stringify({ userId: "guest_e2e01", content: `这次抽奖不对 ${randomUUID().slice(0, 6)}`, drawAgoSec: 30 }),
     });
     const id2 = String(((await fb2.json()) as Record<string, unknown>)["feedbackId"]);
+    // 同一次抽奖（同一个抽奖记录引用）只算一张工单：换个说法再提，返回原来那张
+    const ref = Date.now() - 20_000;
+    const once = async (content: string) =>
+      (await (
+        await fetch(`${base}/raffle/feedback`, {
+          method: "POST",
+          headers: { "content-type": "application/json", cookie: user.cookie },
+          body: JSON.stringify({ userId: "guest_e2e01", content, drawAgoSec: 20, drawRef: ref }),
+        })
+      ).json()) as Record<string, unknown>;
+    const first = await once(`第一次说 ${randomUUID().slice(0, 6)}`);
+    const again = await once(`换个说法 ${randomUUID().slice(0, 6)}`);
+    expect(again["feedbackId"]).toBe(first["feedbackId"]);
+    expect(again["deduplicated"]).toBe(true);
     // 反馈先落成工单，由 worker 入口分诊；员工看得到用户原话、针对的抽奖和处理状态，普通用户 403
     const t = (await (await fetch(`${base}/tickets/${id2}`, { headers: { cookie: staff.cookie } })).json()) as Record<string, unknown>;
     expect(t["source"]).toBe("RAFFLE");

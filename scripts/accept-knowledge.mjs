@@ -44,7 +44,7 @@ async function feedback(userId, content, category = "AUTO") {
   for (;;) {
     const t = await call("GET", `/tickets/${f.feedbackId}`);
     const v = { kind: t.label === "RULES_CONFUSED" ? "RULES" : "RESULT", label: t.label, ...t.userReply };
-    if (t.label && (v.state === "ANSWERED" || v.kind === "RESULT")) return v;
+    if (t.label && (v.state !== "PROCESSING" || v.kind === "RESULT")) return v;
     if (Date.now() - started > 90_000) throw new Error(`反馈 ${f.feedbackId} 90 秒没答复`);
     await new Promise((r) => setTimeout(r, 1000));
   }

@@ -37,7 +37,7 @@ export interface Me {
   // user：普通邀请码，只能用底座抽奖页；staff：客服 / 运营，能进排查台
   role?: "user" | "staff" | null;
   // 叠加真实底座时，底座自己的子站点
-  showcase?: { raffle?: string; erp?: string; grafana?: string };
+  showcase?: { raffle?: string; grafana?: string };
 }
 
 export interface Scenario {
@@ -152,7 +152,9 @@ export interface TicketView {
   signals?: TriageSignals | null;
   incidentKey?: string | null;
   groupKey?: string | null;
-  userReply: { state: "PROCESSING" | "ANSWERED"; reply: string; citations?: { title: string }[] } | null;
+  userReply: { state: "PROCESSING" | "ANSWERED" | "MANUAL"; reply: string; citations?: { title: string }[] } | null;
+  // 这次排查服务了几张工单（组代表算全组）
+  servedTickets?: number;
 }
 
 // 知识库（plan-phase2.md M14）
@@ -275,10 +277,15 @@ export interface TicketRow {
   label: TriageLabel | null;
   signals: TriageSignals | null;
   runId: string | null;
+  // 答复它的那次排查：自己的 run，或所在组代表的 run
+  answerRunId: string | null;
+  answerRunIsRep: boolean;
   incidentKey: string | null;
   member: { status: string; groupKey: string | null; rank: number; result: string | null } | null;
   error: string | null;
-  userReply: { state: "PROCESSING" | "ANSWERED"; reply: string; citations?: { title: string }[] };
+  repliedBy: string | null;
+  repliedAt: string | null;
+  userReply: { state: "PROCESSING" | "ANSWERED" | "MANUAL"; reply: string; citations?: { title: string }[] };
 }
 export interface IncidentProgress {
   attached: number;
@@ -388,6 +395,9 @@ export const api = {
   kbStatus: () => req<KbStatus>("/kb/status"),
   tickets: (q: Record<string, string>) => req<{ tickets: TicketRow[]; stats: { label: TriageLabel | null; status: string; n: number }[] }>(`/tickets?${new URLSearchParams(q).toString()}`),
   submitTicket: (t: { userId: string; activityId: string; content: string; category: string }) => req<TicketRow>("/tickets", post(t)),
+  manualTickets: () => req<{ tickets: TicketRow[] }>("/tickets/manual"),
+  replyTicket: (id: string, reply: string, by: string) => req<TicketRow>(`/tickets/${encodeURIComponent(id)}/reply`, post({ reply, by })),
+  soloRca: (id: string) => req<{ runId: string }>(`/tickets/${encodeURIComponent(id)}/rca`, post({})),
   generateTickets: (count: number, activityId: string) => req<{ seed: number; tickets: unknown[] }>("/tickets/generate", post({ count, activityId })),
   incidents: () => req<Incident[]>("/incidents"),
   incident: (key: string) => req<IncidentDetail>(`/incidents/${encodeURIComponent(key)}`),

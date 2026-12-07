@@ -62,8 +62,18 @@ const fail = (m) => { console.log(`❌ ${m}`); process.exitCode = 1; };
     // 对这次抽奖提反馈，等答复
     await page.click(".log div a");
     await page.click("#fbBtn");
-    await page.waitForFunction(() => document.querySelector("#fbList").innerText.includes("已答复"), null, { timeout: 120000 });
-    ok("反馈收到答复");
+    // 正常抽奖应该自动答复；转人工说明自动排查没查清，冒烟算失败
+    await page.waitForFunction(() => /已答复|已转人工/.test(document.querySelector("#fbList").innerText), null, { timeout: 120000 });
+    const fbText = await page.$eval("#fbList", (el) => el.innerText);
+    if (fbText.includes("已转人工")) fail(`反馈被转了人工：${fbText.split("\n").slice(-1)[0]}`);
+    else ok("反馈收到自动答复");
+    // 同一次抽奖再提一次：不多一张工单
+    await page.click(".log div a");
+    await page.click("#fbBtn");
+    await page.waitForFunction(() => document.querySelector("#msg")?.innerText.includes("已经反馈过了"), null, { timeout: 15000 }).then(
+      () => ok("同一次抽奖再反馈：提示已经反馈过了"),
+      () => fail("同一次抽奖再反馈没有去重"),
+    );
   } catch (e) {
     if (e !== "done") fail(String(e).split("\n")[0]);
   }

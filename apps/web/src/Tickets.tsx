@@ -5,6 +5,7 @@ import { api, type BurstDemoState, type Incident, type IncidentDetail, LABEL_NAM
 //   分诊：类别 + 规则 + 隔离抽取三路信号，代码按严重程度合并
 //   归并：结果不对 / 系统报错按 (活动, 标签, 时间窗) 挂 incident；按底座记录的分组键分组，每组一个代表跑 RCA
 //   组员由代码逐人核对，按人生成补发，每张卡最多 50 人；突发只决定告警和优先级
+//   没有断点的不共用结论：逐人单独排查；转人工的进人工队列，客服直接回复或发起单独排查（design §无断点的工单与人工队列）
 
 const fmt = (iso: string) => new Date(iso).toLocaleTimeString("zh-CN", { hour12: false });
 const name = (l: TriageLabel | null) => (l ? LABEL_NAMES[l] : "分诊中");
@@ -16,6 +17,8 @@ const STATUS: Record<string, string> = {
   FAILED: "失败",
   PENDING: "等分组",
   GROUPED: "等组结论",
+  SOLO: "单独排查中",
+  NEED_DRAW: "请用户指明哪次抽奖",
   VERIFY: "等核对",
   VERIFIED: "核对通过",
   CARDED: "在补发卡上",
@@ -28,8 +31,9 @@ const CONCLUSION: Record<string, string> = { REISSUE: "补发", FIX_FIRST: "先�
 const SOURCE: Record<string, string> = { RAFFLE: "抽奖页", CONSOLE: "客服代填", SIM: "仿真" };
 const err = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function TicketsPage() {
+export function TicketsPage({ onOpenRun }: { onOpenRun: (runId: string) => void }) {
   const [tickets, setTickets] = useState<TicketRow[]>([]);
+  const [manual, setManual] = useState<TicketRow[]>([]);
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [detail, setDetail] = useState<IncidentDetail | null>(null);
@@ -39,9 +43,10 @@ export function TicketsPage() {
   const [form, setForm] = useState({ userId: "", activityId: "100301", content: "", category: "AUTO" });
 
   const refresh = () => {
-    Promise.all([api.tickets({ limit: "40" }), api.incidents(), api.burstDemo().catch(() => ({ state: "IDLE" }) as BurstDemoState)])
-      .then(([t, i, b]) => {
+    Promise.all([api.tickets({ limit: "40" }), api.incidents(), api.burstDemo().catch(() => ({ state: "IDLE" }) as BurstDemoState), api.manualTickets()])
+      .then(([t, i, b, m]) => {
         setTickets(t.tickets);
+        setManual(m.tickets);
         setIncidents(i);
         setBurst(b);
       })
@@ -150,6 +155,8 @@ export function TicketsPage() {
         )}
       </section>
 
+      <ManualQueue rows={manual} busy={busy} act={act} onOpenRun={onOpenRun} />
+
       {open && detail && detail.incident.incidentKey === open && <IncidentPanel d={detail} busy={busy} act={act} />}
 
       <section className="card">
@@ -163,6 +170,7 @@ export function TicketsPage() {
               <th>分诊</th>
               <th>依据</th>
               <th>去向 · 给用户的答复</th>
+              <th>排查</th>
             </tr>
           </thead>
           <tbody>
@@ -193,6 +201,10 @@ export function TicketsPage() {
                     {t.label === "RULES_CONFUSED" && t.runId ? "规则答疑" : t.member ? `incident 第 ${t.member.rank} 人 · ${STATUS[t.member.status] ?? t.member.status}` : STATUS[t.status]}
                   </div>
                   {t.userReply.reply}
+                  {t.repliedBy && <div className="muted">人工答复 · {t.repliedBy}</div>}
+                </td>
+                <td>
+                  <RunLink t={t} onOpenRun={onOpenRun} />
                 </td>
               </tr>
             ))}
@@ -200,6 +212,85 @@ export function TicketsPage() {
         </table>
       </section>
     </div>
+  );
+}
+
+// 答复这张工单的那次排查：点开就是排查记录
+function RunLink({ t, onOpenRun }: { t: TicketRow; onOpenRun: (runId: string) => void }) {
+  if (!t.answerRunId) return <span className="muted">—</span>;
+  return (
+    <button className="link" onClick={() => onOpenRun(t.answerRunId!)} title={t.answerRunIsRep ? "所在组代表的排查：组结论来自它，这个人由代码逐人核对" : "这张工单自己的排查"}>
+      {t.answerRunIsRep ? "组代表的排查" : "查看排查"}
+    </button>
+  );
+}
+
+// 人工队列：转人工的组员、分诊失败、规则答疑没检索到条款，且还没人工答复的
+function ManualQueue({ rows, busy, act, onOpenRun }: { rows: TicketRow[]; busy: boolean; act: (p: Promise<unknown>) => void; onOpenRun: (runId: string) => void }) {
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [by, setBy] = useState("客服");
+  return (
+    <section className="card">
+      <h3>人工队列 · {rows.length}</h3>
+      <p className="muted">
+        自动处理不了的工单都在这里：排查拿不准、单独排查超过每小时上限、无断点却查出根因（分歧）、分诊失败、规则里找不到答案。用户在「我的反馈」里看到"已转人工"，人工答复后以答复为准。
+      </p>
+      {rows.length === 0 ? (
+        <p className="muted">没有待人工处理的工单</p>
+      ) : (
+        <>
+          <div className="kb-form">
+            答复人 <input value={by} onChange={(e) => setBy(e.target.value)} style={{ width: 120 }} />
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>用户</th>
+                <th>内容</th>
+                <th>为什么转人工</th>
+                <th>处理</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((t) => {
+                const text = drafts[t.ticketId] ?? "";
+                const resultTicket = Boolean(t.member);
+                return (
+                  <tr key={t.ticketId}>
+                    <td>{fmt(t.createdAt)}</td>
+                    <td>
+                      <code>{t.userId}</code>
+                      {t.drawAt && <div className="muted">抽奖 {fmt(t.drawAt)}</div>}
+                    </td>
+                    <td>{t.content}</td>
+                    <td className="muted">
+                      {t.member?.result ?? (t.status === "FAILED" ? `分诊失败：${t.error ?? ""}` : t.label === "RULES_CONFUSED" ? "规则里没检索到相关条款" : STATUS[t.status])}
+                      <div>
+                        <RunLink t={t} onOpenRun={onOpenRun} />
+                      </div>
+                    </td>
+                    <td style={{ minWidth: 280 }}>
+                      <textarea rows={2} style={{ width: "100%" }} placeholder="直接回复用户（2～500 字）" value={text} onChange={(e) => setDrafts({ ...drafts, [t.ticketId]: e.target.value })} />
+                      <div className="kb-form">
+                        <button className="primary" disabled={busy || text.trim().length < 2} onClick={() => act(api.replyTicket(t.ticketId, text.trim(), by.trim() || "客服"))}>
+                          直接回复
+                        </button>
+                        {resultTicket && (
+                          <button disabled={busy} onClick={() => act(api.soloRca(t.ticketId))} title="只查这一个人的这次抽奖，结论只用于他自己">
+                            发起单独排查
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -253,12 +344,13 @@ function IncidentPanel({ d, busy, act }: { d: IncidentDetail; busy: boolean; act
                 </td>
                 <td>{g.kind === "FAULT" ? "故障" : g.kind === "EXPECTED" ? "预期结果" : "没有断点"}</td>
                 <td>
-                  {g.runId ? <code>{g.runId.slice(0, 12)}</code> : "—"}
+                  {g.kind === "NONE" && <span className="muted">不选代表，逐人单独排查</span>}
+                  {g.runId ? <code>{g.runId.slice(0, 12)}</code> : g.kind === "NONE" ? null : "—"}
                   {g.attempts > 1 && <span className="muted"> · 第 {g.attempts} 次</span>}
                   {g.verdict && <span className="muted"> · {g.verdict}</span>}
                 </td>
                 <td>
-                  {g.conclusion ? CONCLUSION[g.conclusion] : "排查中"}
+                  {g.conclusion ? CONCLUSION[g.conclusion] : g.kind === "NONE" ? "各人各自的结论" : "排查中"}
                   {g.divergent && <span className="err"> · 分歧用例</span>}
                   {g.expectedCode && <span className="muted"> · {g.expectedCode}</span>}
                 </td>

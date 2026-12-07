@@ -3,7 +3,8 @@ import type { GroupConclusion, MemberStatus } from "@marketpilot/contracts";
 // 给用户的答复（design §工作流③）：只说结论和接下来会怎样，不暴露阶段、故障码、证据、预期结果的真实原因
 //   答复全部由代码按组结论生成，不让模型直接对用户说话
 
-export type ReplyState = "PROCESSING" | "ANSWERED";
+// MANUAL：已转人工、还没有人工答复（design §无断点的工单与人工队列）；人工答复后变成 ANSWERED
+export type ReplyState = "PROCESSING" | "ANSWERED" | "MANUAL";
 
 export const NORMAL_REPLY = "已核对你这次抽奖的全过程，抽奖和发奖都正常完成，奖品已发到你的账户。抽奖结果由系统按活动概率随机产生，请放心。";
 
@@ -15,10 +16,17 @@ export const EXPECTED_REPLIES: Record<string, string> = {
   AWARD_ON_HOLD: "你抽中的奖品正在发放中，核对完成后会自动到账，请稍后留意账户。",
 };
 
-export const MANUAL_REPLY = "这次没能自动核实清楚，已经转给人工客服继续跟进，核实后会尽快联系你。";
+// 系统里没有联系用户的渠道：只说答复会出现在哪里，不承诺"会联系你"
+export const MANUAL_REPLY = "这次没能自动核实清楚，已转人工客服核对，答复会显示在这里。";
+
+export const NEED_DRAW_REPLY = "没有找到你在这段时间的抽奖记录。请在抽奖记录里找到有疑问的那一次，点「对结果有疑问？」提交，我们会按那一次的记录核对。";
 
 export function memberReply(i: { status: MemberStatus; conclusion: GroupConclusion | null; expectedCode: string | null; result: string | null; grouped: boolean }): { state: ReplyState; reply: string } {
   switch (i.status) {
+    case "SOLO":
+      return { state: "PROCESSING", reply: "已收到你的反馈，正在单独核对这次抽奖的全过程，一般一分钟内给你答复。" };
+    case "NEED_DRAW":
+      return { state: "ANSWERED", reply: NEED_DRAW_REPLY };
     case "PENDING":
     case "GROUPED":
     case "VERIFY":
@@ -36,6 +44,6 @@ export function memberReply(i: { status: MemberStatus; conclusion: GroupConclusi
       if (i.conclusion === "FIX_FIRST") return { state: "ANSWERED", reply: "核实是平台这边的问题，不是你操作的原因。已经转给技术同学处理，处理完成后会为你补发或补偿，请留意账户变化。" };
       return { state: "ANSWERED", reply: (i.expectedCode && EXPECTED_REPLIES[i.expectedCode]) || NORMAL_REPLY };
     default:
-      return { state: "ANSWERED", reply: MANUAL_REPLY };
+      return { state: "MANUAL", reply: MANUAL_REPLY };
   }
 }

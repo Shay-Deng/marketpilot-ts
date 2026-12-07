@@ -21,6 +21,9 @@ export interface TicketRow {
   runId: string | null;
   incidentKey: string | null;
   reply: string | null;
+  // 人工答复：谁、什么时候（design §无断点的工单与人工队列）
+  repliedBy: string | null;
+  repliedAt: string | null;
   error: string | null;
   createdAt: string;
   triagedAt: string | null;
@@ -47,6 +50,8 @@ function rowOf(r: Record<string, unknown>): TicketRow {
     runId: (r["run_id"] as string | null) ?? null,
     incidentKey: (r["incident_key"] as string | null) ?? null,
     reply: (r["reply"] as string | null) ?? null,
+    repliedBy: (r["replied_by"] as string | null) ?? null,
+    repliedAt: iso(r["replied_at"]),
     error: (r["error"] as string | null) ?? null,
     createdAt: iso(r["created_at"])!,
     triagedAt: iso(r["triaged_at"]),
@@ -119,6 +124,27 @@ export class TicketRepo {
         WHERE ticket_id = $1`,
       [id, p.status, p.label, JSON.stringify(p.signals), p.extract ? JSON.stringify(p.extract) : null, p.runId ?? null, p.incidentKey ?? null, p.reply ?? null],
     );
+  }
+
+  // 人工队列：转人工的组员、分诊失败的工单、规则答疑没检索到条款（或没跑完）的工单，且还没有人工答复的
+  async manualQueue(limit: number): Promise<TicketRow[]> {
+    const r = await this.pool.query(
+      `SELECT t.* FROM ticket t
+        WHERE t.replied_at IS NULL AND (
+              t.status = 'FAILED'
+           OR EXISTS (SELECT 1 FROM incident_member m WHERE m.ticket_id = t.ticket_id AND m.status = 'MANUAL')
+           OR (t.label = 'RULES_CONFUSED' AND EXISTS (
+                 SELECT 1 FROM agent_run r WHERE r.run_id = t.run_id AND (r.status IN ('FAILED', 'CANCELLED') OR (r.status = 'DONE' AND r.report->>'mode' = 'NO_MATCH')))))
+        ORDER BY t.created_at DESC LIMIT $1`,
+      [limit],
+    );
+    return r.rows.map(rowOf);
+  }
+
+  // 人工答复：用户在"我的反馈"里看到的以它为准
+  async manualReply(id: string, reply: string, by: string): Promise<TicketRow | null> {
+    const r = await this.pool.query("UPDATE ticket SET reply = $2, replied_by = $3, replied_at = now(), status = 'ANSWERED', error = NULL WHERE ticket_id = $1 RETURNING *", [id, reply, by]);
+    return r.rows[0] ? rowOf(r.rows[0]) : null;
   }
 
   async failed(id: string, error: string, final: boolean): Promise<void> {

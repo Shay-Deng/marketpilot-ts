@@ -168,17 +168,19 @@ function TicketCard({ t }: { t: TicketView }) {
         <div className="meta">
           入口分诊：<b>{LABEL_NAMES[t.label]}</b>
           {t.signals && <span className="muted"> · {t.signals.reason}</span>}
-          {t.groupKey && (
+          {t.groupKey && t.groupKey !== "NONE" && (
             <>
               {" "}
               · 这次排查是分组 <code>{t.groupKey}</code> 的代表，结论由代码挂到组上，组员逐人核对
             </>
           )}
+          {t.groupKey === "NONE" && <> · 代码没看出断点：单独排查这一个人，结论只用于他自己</>}
+          {t.servedTickets !== undefined && t.servedTickets > 1 && <> · 这次排查服务了 {t.servedTickets} 张工单</>}
         </div>
       )}
       {t.userReply && (
         <div className="ticket-reply">
-          <span className="muted">{t.userReply.state === "PROCESSING" ? "用户现在看到：" : "回给用户的答复："}</span>
+          <span className="muted">{t.userReply.state === "PROCESSING" ? "用户现在看到：" : t.userReply.state === "MANUAL" ? "已转人工，用户现在看到：" : "回给用户的答复："}</span>
           {t.userReply.reply}
           {t.userReply.citations?.length ? <div className="muted">依据：活动规则 {t.userReply.citations.map((c) => c.title).join("；")}</div> : null}
         </div>

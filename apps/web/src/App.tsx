@@ -25,7 +25,7 @@ const TAB_LABEL: Record<Tab, string> = {
   copilot: "活动配置",
   kb: "知识库",
   ops: "运营统计",
-  history: "历史",
+  history: "排查记录",
   eval: "评测结果",
 };
 
@@ -36,7 +36,7 @@ const TAB_DESC: Record<Tab, string> = {
   copilot: "一句话描述需求，方案经校验、模拟、试执行，人工批准后写进底座",
   kb: "活动规则、代码摘要、历史案例：三路召回 + RRF 融合 + 精排",
   ops: "按活动、用户、时间窗口统计底座的抽奖结果（ES）",
-  history: "最近的排查记录，点开回放过程",
+  history: "每次排查的过程回放：工单原文、取证步骤、证据、结论；工单页可以直接跳到答复它的那一次",
   eval: "上线门禁：准确率、引用、P0 否决项",
 };
 
@@ -50,6 +50,8 @@ const NAV_GROUPS: { label: string; tabs: Tab[] }[] = [
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [tab, setTab] = useState<Tab>("demo");
+  // 从工单页跳到排查记录：直接打开答复它的那次排查
+  const [openRun, setOpenRun] = useState<string | null>(null);
 
   useEffect(() => {
     void api
@@ -83,7 +85,10 @@ export function App() {
                 <button
                   key={t}
                   className={tab === t ? "active" : ""}
-                  onClick={() => setTab(t)}
+                  onClick={() => {
+                    setTab(t);
+                    setOpenRun(null);
+                  }}
                 >
                   {TAB_LABEL[t]}
                 </button>
@@ -96,11 +101,6 @@ export function App() {
           {me.showcase?.raffle && (
             <a href={me.showcase.raffle} target="_blank" rel="noopener">
               底座抽奖页
-            </a>
-          )}
-          {me.showcase?.erp && (
-            <a href={me.showcase.erp} target="_blank" rel="noopener">
-              运营后台
             </a>
           )}
           {me.showcase?.grafana && (
@@ -129,7 +129,12 @@ export function App() {
         ) : tab === "copilot" ? (
           <CopilotPage />
         ) : tab === "tickets" ? (
-          <TicketsPage />
+          <TicketsPage
+            onOpenRun={(id) => {
+              setOpenRun(id);
+              setTab("history");
+            }}
+          />
         ) : tab === "kb" ? (
           <KnowledgePage />
         ) : tab === "ops" ? (
@@ -137,7 +142,7 @@ export function App() {
         ) : tab === "eval" ? (
           <EvalPage />
         ) : (
-          <History />
+          <History key={openRun ?? ""} initialRunId={openRun} />
         )}
       </main>
     </div>
@@ -455,9 +460,10 @@ function Demo() {
   );
 }
 
-function History() {
+function History({ initialRunId }: { initialRunId: string | null }) {
   const [runs, setRuns] = useState<RunSummary[]>([]);
-  const [open, setOpen] = useState<RunSummary | null>(null);
+  // 工单页跳过来的都是真实底座上的排查（工单不接仿真数据集）
+  const [open, setOpen] = useState<Pick<RunSummary, "runId" | "datasetId"> | null>(initialRunId ? { runId: initialRunId, datasetId: null } : null);
   useEffect(() => {
     void api.runs().then(setRuns);
   }, []);

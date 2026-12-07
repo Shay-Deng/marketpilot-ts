@@ -47,14 +47,14 @@ import { registerTickets } from "./tickets.js";
 export interface GatewayConfig {
   // 普通邀请码：配了员工码时只能进底座抽奖页；没配员工码时按员工处理
   inviteCodes: string[];
-  // 员工码（客服 / 运营）：能进 Agent 排查台、运营后台、监控
+  // 员工码（客服 / 运营）：能进 Agent 排查台、监控
   staffCodes?: string[];
   sessionSecret: string;
   secureCookie: boolean;
   // 登录 cookie 的 Domain（例如主站域名本身）；不配就只对主站生效
   cookieDomain?: string;
-  // 叠加真实底座时，底座自己的子站点地址（抽奖页 / 运营后台 / 监控），演示页顶栏放链接
-  showcase?: { raffle?: string; erp?: string; grafana?: string };
+  // 叠加真实底座时，底座自己的子站点地址（抽奖页 / 监控），演示页顶栏放链接
+  showcase?: { raffle?: string; grafana?: string };
   // 每个 IP 每分钟最多提交 / 注入几次
   rateLimitPerMin: number;
   heartbeatMs: number;
@@ -201,7 +201,7 @@ export function buildApp(d: GatewayDeps): FastifyInstance {
     );
     return { ok: true };
   });
-  // 给 Caddy forward_auth 用：抽奖页登录即可；运营后台、监控要员工权限（?role=staff）。
+  // 给 Caddy forward_auth 用：抽奖页登录即可；监控要员工权限（?role=staff）。
   // 权限不够也回 401，让 Caddy 跳回主站，主站按角色给出提示
   app.get<{ Querystring: { role?: string } }>(
     "/auth/check",
@@ -269,7 +269,7 @@ export function buildApp(d: GatewayDeps): FastifyInstance {
     fail,
     rateLimited,
   });
-  registerTickets(app, { pool: d.pool, redis: d.redis, runs, tickets, base: d.realBase ?? null, fail, rateLimited });
+  registerTickets(app, { pool: d.pool, redis: d.redis, runs, tickets, queue, base: d.realBase ?? null, fail, rateLimited });
   registerKnowledge(app, { pool: d.pool, runs, knowledge: d.knowledge ?? null, fail, rateLimited });
 
   // ---------- run ----------

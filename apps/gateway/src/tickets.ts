@@ -1,7 +1,7 @@
 import { BigMarketCommandPort, BigMarketOps, issueTicket } from "@marketpilot/adapter-big-market";
 import { TRIAGE_LABELS, TriageLabel, type IncidentGroupView, type IncidentView, type ReissueCardView } from "@marketpilot/contracts";
-import { generateTickets } from "@marketpilot/triage";
-import { groupOfRow, memberOf, PgIncidentStore, RedisTicketCounter, type RunRepo, type TicketRepo, type TicketRow } from "@marketpilot/worker";
+import { generateTickets, rcaInputOf, soloKeyOf } from "@marketpilot/triage";
+import { groupOfRow, memberOf, PgIncidentStore, RedisTicketCounter, type RunQueue, type RunRepo, type TicketRepo, type TicketRow } from "@marketpilot/worker";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Redis } from "ioredis";
 import type pg from "pg";
@@ -12,6 +12,9 @@ import type { RealBaseDeps } from "./real-base.js";
 // 工单分诊与归并的员工接口（design.md §工作流③、§Agent② 批量模式）
 //   POST /tickets                    客服代填一张工单
 //   GET  /tickets                    最近的工单：三路信号、合并结果、去向、给用户的答复
+//   GET  /tickets/manual             人工队列：转人工、分诊失败、规则答疑没命中，且还没人工答复的
+//   POST /tickets/:id/reply          人工直接回复（用户在"我的反馈"里看到的以它为准）
+//   POST /tickets/:id/rca            转人工的组员发起一次单独排查
 //   POST /tickets/generate           工单生成器：按 4 个标签用模板生成一批工单（含注入样本）
 //   GET  /incidents                  incident 列表和进度
 //   GET  /incidents/:key             组、补发卡、突发判定
@@ -47,6 +50,10 @@ const DecideBody = z.object({
   exclude: z.array(z.string().max(128)).max(50).default([]),
   reason: z.string().max(200).optional(),
 });
+const ReplyBody = z.object({
+  reply: z.string().trim().min(2).max(500),
+  by: z.string().trim().min(1).max(32).default("客服"),
+});
 const BurstBody = z.object({
   stuckUsers: z.number().int().min(10).max(80).default(60),
   seed: z.number().int().min(1).max(1_000_000).optional(),
@@ -62,6 +69,7 @@ export function registerTickets(
     redis: Redis;
     runs: RunRepo;
     tickets: TicketRepo;
+    queue: Pick<RunQueue, "enqueue">;
     base: RealBaseDeps | null;
     fail: (reply: FastifyReply, status: number, message: string, extra?: Record<string, unknown>) => FastifyReply;
     rateLimited: (req: FastifyRequest, reply: FastifyReply, bucket: string) => Promise<boolean>;
@@ -75,6 +83,9 @@ export function registerTickets(
   async function ticketView(t: TicketRow) {
     const r = await ticketReply(t, { runs: d.runs, store });
     const m = t.incidentKey ? await store.getMember(t.ticketId) : null;
+    // 答复它的那次排查：规则答疑 / 单独排查是自己的 run；组员是所在组代表的 run（无断点的组没有代表）
+    const g = m?.groupKey && m.kind !== "NONE" ? await store.getGroup(m.incidentKey, m.groupKey) : null;
+    const answerRunId = t.runId ?? m?.runId ?? g?.runId ?? null;
     return {
       ticketId: t.ticketId,
       source: t.source,
@@ -89,9 +100,13 @@ export function registerTickets(
       label: t.label,
       signals: t.signals,
       runId: t.runId,
+      answerRunId,
+      answerRunIsRep: Boolean(!t.runId && !m?.runId && g?.runId),
       incidentKey: t.incidentKey,
       member: m ? { status: m.status, groupKey: m.groupKey, rank: m.rank, result: m.result } : null,
       error: t.error,
+      repliedBy: t.repliedBy,
+      repliedAt: t.repliedAt,
       userReply: r,
     };
   }
@@ -121,12 +136,57 @@ export function registerTickets(
     return { tickets: await Promise.all(rows.map(ticketView)), stats: stats.rows.map((r) => ({ label: r.label, status: r.status, n: Number(r.n) })) };
   });
 
+  // ---------- 人工队列（design §无断点的工单与人工队列）----------
+  app.get("/tickets/manual", async () => {
+    const rows = await d.tickets.manualQueue(100);
+    return { tickets: await Promise.all(rows.map(ticketView)) };
+  });
+
+  app.post<{ Params: { id: string } }>("/tickets/:id/reply", async (req, reply) => {
+    const body = ReplyBody.safeParse(req.body ?? {});
+    if (!body.success) return d.fail(reply, 400, "答复 2～500 个字");
+    const t = await d.tickets.manualReply(req.params.id, body.data.reply, body.data.by);
+    if (!t) return d.fail(reply, 404, "没有这张工单");
+    const m = await store.getMember(t.ticketId);
+    if (m) await store.updateMember(m.ticketId, { status: "ANSWERED", result: `人工已答复（${body.data.by}）`, updatedAt: new Date().toISOString() });
+    return ticketView(t);
+  });
+
+  app.post<{ Params: { id: string } }>("/tickets/:id/rca", async (req, reply) => {
+    if (await d.rateLimited(req, reply, "runs")) return reply;
+    const soloAt = new Date().toISOString();
+    // 条件更新：只有转人工的组员能发起，重复点只起一次
+    const r = await d.pool.query("UPDATE incident_member SET status = 'SOLO', solo_at = $2, run_id = NULL, result = '人工发起单独排查', updated_at = $2 WHERE ticket_id = $1 AND status = 'MANUAL' RETURNING *", [
+      req.params.id,
+      soloAt,
+    ]);
+    if (!r.rows[0]) return d.fail(reply, 409, "只有转人工的结果类工单能发起单独排查");
+    const m = memberOf(r.rows[0]);
+    try {
+      const { run, deduplicated } = await d.runs.create(
+        { agent: "rca", idempotencyKey: soloKeyOf(m.ticketId, soloAt), input: rcaInputOf(m, m.groupKey ?? "NONE") },
+        { createdBy: `incident:${m.incidentKey}` },
+      );
+      // 先记下 run 再入队：run 结束时 worker 按 run_id 找到这个人
+      await store.updateMember(m.ticketId, { runId: run.runId });
+      if (!deduplicated) {
+        await d.queue.enqueue(run.runId);
+        await d.runs.markEnqueued(run.runId);
+      }
+      const t = await d.tickets.get(m.ticketId);
+      return reply.code(202).send({ runId: run.runId, ticket: t ? await ticketView(t) : null });
+    } catch (err) {
+      await store.updateMember(m.ticketId, { status: "MANUAL", result: "人工发起单独排查失败", updatedAt: new Date().toISOString() });
+      throw err;
+    }
+  });
+
   app.get<{ Params: { id: string } }>("/tickets/:id", async (req, reply) => {
     const t = await d.tickets.get(req.params.id);
     return t ? ticketView(t) : d.fail(reply, 404, "没有这张工单");
   });
 
-  // 工单生成器：用户是 sim_ 开头的模拟用户（底座里没有记录，结果不对的会分到"没有断点"那一组）
+  // 工单生成器：用户是 sim_ 开头的模拟用户（底座里没有记录：结果不对的没有断点，对不上抽奖的请他指明哪一次，带了抽奖时间的单独排查）
   app.post("/tickets/generate", async (req, reply) => {
     const body = GenerateBody.safeParse(req.body ?? {});
     if (!body.success) return d.fail(reply, 400, z.prettifyError(body.error));
@@ -163,9 +223,9 @@ export function registerTickets(
       if (["VERIFIED", "CARDED", "REISSUED", "REISSUE_FAILED", "REJECTED"].includes(row.status)) p.verified += n;
       if (["CARDED", "REISSUED", "REISSUE_FAILED", "REJECTED"].includes(row.status)) p.carded += n;
       if (row.status === "REISSUED") p.reissued += n;
-      if (row.status === "ANSWERED") p.answered += n;
+      if (row.status === "ANSWERED" || row.status === "NEED_DRAW") p.answered += n;
       if (row.status === "MANUAL") p.manual += n;
-      if (["PENDING", "GROUPED", "VERIFY"].includes(row.status)) p.pending += n;
+      if (["PENDING", "GROUPED", "SOLO", "VERIFY"].includes(row.status)) p.pending += n;
     }
     return out;
   }
@@ -232,7 +292,7 @@ export function registerTickets(
       ungrouped: counts.rows.filter((c) => c.group_key === null).reduce((s, c) => s + Number(c.n), 0),
       members: members.rows.map((m) => {
         const x = memberOf(m);
-        return { ticketId: x.ticketId, userId: x.userId, rank: x.rank, status: x.status, groupKey: x.groupKey, orderId: x.orderId, awardId: x.awardId, mismatches: x.mismatches, cardId: x.cardId, result: x.result };
+        return { ticketId: x.ticketId, userId: x.userId, rank: x.rank, status: x.status, groupKey: x.groupKey, orderId: x.orderId, awardId: x.awardId, mismatches: x.mismatches, cardId: x.cardId, result: x.result, runId: x.runId };
       }),
       lastBurstCheck: last,
     };
