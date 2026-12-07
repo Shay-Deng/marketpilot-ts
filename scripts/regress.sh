@@ -2,7 +2,7 @@
 # 第 2 阶段每个里程碑都要跑的回归（plan-phase2.md §2）：保证新东西没有把 RCA、抽奖页弄坏
 # 用法：
 #   scripts/regress.sh quick          只跑本地检查：lint、typecheck、单测、Java 测试、RCA 评测门禁
-#   scripts/regress.sh full           quick + 本机生产编排上的验收（租约接管、真实底座 F1–F7、风控中台 R1–R5、抽奖页、Copilot）
+#   scripts/regress.sh full           quick + 本机生产编排上的验收（租约接管、真实底座 F1–F7、风控中台 R1–R5、流水线、抽奖页、Copilot）
 #   REBUILD=1 scripts/regress.sh full 先用当前代码重建本机生产编排，再验收
 # full 需要本机生产编排在跑（http://127-0-0-1.sslip.io:8080），环境文件默认 .env.prod-local（已被 git 忽略）
 set -euo pipefail
@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 
 MODE="${1:-quick}"
 ENV_FILE="${MP_ENV_FILE:-.env.prod-local}"
-COMPOSE=(docker compose --env-file "$ENV_FILE" -f docker-compose.prod.yml -f docker-compose.base.yml)
+COMPOSE=(docker compose --env-file "$ENV_FILE" -f docker-compose.prod.yml -f docker-compose.base.yml -f docker-compose.stream.yml)
 
 step() { echo; echo "━━ $*"; }
 
@@ -42,7 +42,8 @@ BASE="${MP_BASE:-http://${SHOW_HOST}${SHOW_PORT}}"
 if [ "${REBUILD:-0}" = 1 ]; then
   step "用当前代码重建本机生产编排"
   # 逐个构建，避免同时构建把内存吃满
-  for s in gateway worker web agent-adapter; do "${COMPOSE[@]}" build "$s"; done
+  # stream 和 gateway / worker 共用 marketpilot-app 镜像，不用单独构建
+  for s in gateway web agent-adapter; do "${COMPOSE[@]}" build "$s"; done
   "${COMPOSE[@]}" up -d
   until curl -sf "$BASE/healthz/ready" >/dev/null; do sleep 3; done
 fi
@@ -55,6 +56,9 @@ node scripts/accept-real-base.mjs "$BASE/api" "$STAFF"
 
 step "风控中台 mock 与行为剧本 R1–R5：按 seq 增量拉变更、撤销和过期也是变更"
 node scripts/accept-risk-platform.mjs "$BASE/api" "$STAFF"
+
+step "实时指标流水线：抽一次 10 秒内进 Redis、回放对拍、杀消费者不丢"
+node scripts/accept-stream.mjs "$BASE" "$STAFF"
 
 step "抽奖页冒烟"
 node scripts/raffle-smoke.mjs "$BASE" "$STAFF"
