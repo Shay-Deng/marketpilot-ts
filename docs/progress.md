@@ -1600,3 +1600,32 @@ npx tsx packages/eval/src/risk-cli.ts live http://127-0-0-1.sslip.io:8080/api <�
 ```
 
 页面：排查台"风控研判"标签页，选 R1 点"执行剧本"，再点"对刚才的剧本发起研判"。研判过程逐条出现，约 15 秒出简报。审批卡里可以勾掉账号；审批人填和发起人不同的名字后点"批准执行"。之后可以"撤销"。R3 的卡片要两个人签，第二个人要填计划负责人。
+
+## 上线前前端改版：深色控制台（2026-12-07，本机已完成，线上未动）
+
+只改布局和外观，功能、接口、按钮文字、元素 id 都不变。
+
+### 已完成
+- **排查台**（`apps/web`）：
+  - 重写 `styles.css`：深色令牌（底 #0B1020、卡片 #151C2F、正文 #E6EAF2、强调 #5B8CFF），数字用等宽字体。
+  - 外壳从顶栏改成左侧栏：分"排查与研判 / 运营 / 记录"三组，底座子站点链接和当前模型放在侧栏底部。
+  - 每页加页头：标题加一句话说明。
+  - 统一卡片、表格（表头吸顶）、指标块、步骤时间线、工具调用、证据、审批卡、输入框、下拉框和按钮的样式。
+  - 风控研判页：左栏的两张卡上下贴紧，研判卡占右栏。
+- **抽奖页 / 项目说明页**（`deploy/raffle/*.html`）：
+  - 换成同一套深色样式。
+  - 转盘的 canvas 配色同步改了。
+  - 项目说明页的目录条吸顶。
+
+### 偏离设计
+- 无。design.md 只要求演示前端"最小可用"，这次只动视觉。
+
+### 怎么验收
+```bash
+pnpm lint && pnpm typecheck && pnpm --filter @marketpilot/web test
+docker compose --env-file .env.prod-local -f docker-compose.prod.yml -f docker-compose.base.yml -f docker-compose.stream.yml build web
+docker compose --env-file .env.prod-local -f docker-compose.prod.yml -f docker-compose.base.yml -f docker-compose.stream.yml up -d web
+node scripts/raffle-smoke.mjs http://127-0-0-1.sslip.io:8080 <员工码>   # 预期 5 项全绿
+```
+- 浏览器打开 http://127-0-0-1.sslip.io:8080 和 http://raffle.127-0-0-1.sslip.io:8080 。
+- 抽奖页和项目说明页是 Caddy 挂载的静态文件，改完刷新就生效，不用重建镜像。
