@@ -297,7 +297,7 @@ interface RcaReport {
 **同类工单洪峰【必背】**：例如一小时 3,000 张工单里有 2,000 张都在说"同一个活动，凌晨中奖，优惠券没到账"。处理分五步，不新增 Agent：
 
 1. **入口先分诊、再归并**：工单在入口分诊为"结果不对"，按 (活动, 标签, 时间窗) 挂到进行中的 incident 上，不单独起 run，客服侧显示"同类问题排查中"和核对进度。分诊和 incident 的规则见「工作流③ 工单分诊与归并」。
-2. **按底座记录分组，不按文本分组**：对挂靠的用户跑确定性的时间线 + 断点算子（不调模型，每人约 8 次只读查询），按**分组键 = 断点阶段 + 被打破的不变量 + 错误码**分组，也就是 `BreakFinding` 的 stage、invariantId、code，三者一致才算同一组。文本说的是同一件事，根因不一定相同：可能 1,500 人卡在 S7、发奖任务一直没被消费，300 人也卡在 S7、但任务已经失败且重试耗尽，400 人其实是次数用尽走了兜底（预期结果），100 人没有断点、转人工抽检。只按阶段分会把前两类并成一组，可它们的修法不同（重启消费者 / 修好下游再重放），补发的解锁条件也不同。
+2. **按底座记录分组，不按文本分组**：对挂靠的用户跑确定性的时间线 + 断点算子（不调模型，每人约 8 次只读查询），按**分组键 = 断点阶段 + 被打破的不变量 + 错误码**分组，也就是 `BreakFinding` 的 stage、invariantId、code，三者一致才算同一组。文本说的是同一件事，根因不一定相同：可能 1,500 人卡在 S7、发奖任务一直没被消费，300 人也卡在 S7、但任务已经失败且重试耗尽，400 人其实是次数用尽走了兜底（预期结果），100 人没有断点（逐人处理，见「无断点的工单与人工队列」）。只按阶段分会把前两类并成一组，可它们的修法不同（重启消费者 / 修好下游再重放），补发的解锁条件也不同。
 3. **每组一个代表深挖**：每组选一个代表（时间线最完整的那个）派子 Agent 跑完整 RCA，结论挂到组上。同一个分组键只起一次排查，抢占方式见「不重复触发」。
 4. **组员由代码核对，按人生成补发**：代表的结论不外推到全组。组里其余每个人都由代码再核对一遍：自己的分组键和代表一致，且补发前置条件成立（中奖记录存在、未发放、没有进行中的补发）。核对通过的人按人生成补发命令（幂等键 = 订单号 + 奖品号），每 50 人合成一张批量审批卡。核对不一致的人移出该组，按自己的分组键归到别的组，或新开一组。
    - 结论是预期结果（黑名单、次数锁）的组不补发，给"不是故障"的客服答复。
@@ -475,6 +475,27 @@ incident 开启时生成一次 `incidentKey = hash(活动, 标签, 开启时的�
 - 两边都拿不准 → 转人工，不让模型之间反复"商量"。
 
 分歧用例每周复盘一次，是发现本体缺口最快的渠道。
+
+### 无断点的工单与人工队列【必背】
+
+> 2026-12-07 补：线上出现过"无断点"组的代表是一张对不上任何抽奖记录的工单，排查取不到数据判成拿不准，整组连带转人工；转人工后又没有任何人、任何代码接手，同一次抽奖提两次还生成了两张工单。下面三条是修正，见 `docs/progress.md`。
+
+**无断点不是一种根因，不共用结论**。分组键相同才能共用代表的结论，而"没有断点"只说明代码没看出问题，组里每个人可能各有原因。所以无断点的组（group\_key = NONE）不选代表、不挂组结论，组员逐人处理：
+
+- **能对上自己的那次抽奖**（工单带了抽奖时间，或者时间窗里有抽奖记录）：单独起一次排查（状态 SOLO），幂等键 = `solo-` + 工单号。每个 incident 每小时最多 20 次单独排查，超出的进人工队列。排查结果：不是故障 → 按预期结果或正常结果答复；找到根因 → 转人工并记为分歧（代码没看出断点、排查却找到根因，要人看，补发由人工确认后处理）；拿不准或没跑完 → 转人工。
+- **时间窗里没有任何抽奖记录**：不排查、不当代表，直接答复"请在抽奖记录上点「对结果有疑问」，告诉我们是哪一次"（状态 NEED\_DRAW）。
+- **读底座失败**：不下结论，抛错让分诊循环重试。
+
+**转人工要有人接**。工单页顶部是人工队列：转人工的组员、分诊失败的工单、规则答疑没检索到条款的工单，且还没有人工答复的。客服对每一张可以：
+
+- **发起单独排查**：转人工的组员改为 SOLO 并起一次单独排查；人点的不受每小时上限拦。
+- **直接回复**：写一句答复，工单记下回复人和时间，组员改为已答复。用户在"我的反馈"里看到的以人工答复为准。
+
+转人工给用户的话术只说"已转人工，答复会出现在这里"，不承诺"会联系你"：系统里没有联系用户的渠道。
+
+**同一次抽奖只算一张工单**。抽奖页每条抽奖记录带一个引用（抽奖时间的毫秒数），从记录上点「对结果有疑问」时一并提交；工单号 = hash(用户, 引用)，同一次抽奖再提交返回原来那张工单，页面提示"这次抽奖已经反馈过了"。不带引用的工单仍按 (用户, 正文, 分钟) 去重。
+
+**工单和排查记录互相能跳**：工单列表显示答复它的那次排查（自己的单独排查，或所在组代表的排查），点开就是排查记录；排查记录里显示它服务了几张工单。
 
 ## Harness 工程
 
@@ -1086,10 +1107,10 @@ Agent 服务和底座一样按 SLO 运营。**prompt、工具描述、模型版�
 | `context_fragment` | hash、content | 上下文快照（内容寻址） |
 | `knowledge_chunk` | 文本、向量、代码版本 | RAG |
 | Java 侧 `agent_command` | idempotency\_key（唯一）、type、status、result | 命令幂等 |
-| `ticket` | ticket\_id、source、user\_id、activity\_id、content、category、draw\_at、status（NEW / TRIAGING / ROUTED / ANSWERED / FAILED）、label、signals（三路信号和合并理由）、extract、run\_id、incident\_key、reply | 工单先落库，worker 的分诊循环领走（SKIP LOCKED）；抽取结果随工单进 RCA |
+| `ticket` | ticket\_id、source、user\_id、activity\_id、content、category、draw\_at、status（NEW / TRIAGING / ROUTED / ANSWERED / FAILED）、label、signals（三路信号和合并理由）、extract、run\_id、incident\_key、reply、replied\_by、replied\_at（人工答复） | 工单先落库，worker 的分诊循环领走（SKIP LOCKED）；抽取结果随工单进 RCA |
 | `ticket_incident` | incident\_key、activity\_id、label、status、opened\_at、last\_ticket\_at、closed\_at、burst（是否突发、告警时间、判定理由） | 同类工单归并，客服看到的"同类问题排查中" |
-| `incident_member` | incident\_key、ticket\_id、user\_id、rank（挂靠顺序）、group\_key（阶段 + 不变量 + 错误码）、status（PENDING / GROUPED / VERIFY / VERIFIED / CARDED / REISSUED / REISSUE\_FAILED / REJECTED / ANSWERED / MANUAL）、order\_id、award\_id、mismatches、card\_id | 分组、后台核对队列和补发进度；持久化，worker 重启不丢 |
-| `incident_group` | incident\_key + group\_key、kind（FAULT / EXPECTED / NONE）、rep\_ticket\_id、run\_id、attempts、verdict、conclusion（REISSUE / FIX\_FIRST / NOT\_FAULT / MANUAL）、divergent | 每组一个代表的 RCA 和代码归类的组结论；代表抢占也在这张表上 |
+| `incident_member` | incident\_key、ticket\_id、user\_id、rank（挂靠顺序）、group\_key（阶段 + 不变量 + 错误码）、status（PENDING / GROUPED / SOLO / NEED\_DRAW / VERIFY / VERIFIED / CARDED / REISSUED / REISSUE\_FAILED / REJECTED / ANSWERED / MANUAL）、order\_id、award\_id、mismatches、card\_id、run\_id 与 solo\_at（无断点组员的单独排查）、expected\_code | 分组、后台核对队列和补发进度；持久化，worker 重启不丢 |
+| `incident_group` | incident\_key + group\_key、kind（FAULT / EXPECTED / NONE；NONE 组不选代表）、rep\_ticket\_id、run\_id、attempts、verdict、conclusion（REISSUE / FIX\_FIRST / NOT\_FAULT / MANUAL）、divergent | 每组一个代表的 RCA 和代码归类的组结论；代表抢占也在这张表上 |
 | `reissue_card` | card\_id、incident\_key、group\_key、run\_id、status（OPEN / EXECUTING / DONE / REJECTED）、decided\_by | 按人补发的批量审批卡，每张 ≤ 50 人；每个人的补发仍是独立命令和幂等键 |
 
 ### SSE 事件类型

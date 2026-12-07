@@ -1,7 +1,0 @@
-# 运营后台静态文件（只在内部网络上，由主站 Caddy 转发 erp.<站点> 过来）
-:80 {
-	encode gzip
-	root * /srv
-	try_files {path} /index.html
-	file_server
-}
