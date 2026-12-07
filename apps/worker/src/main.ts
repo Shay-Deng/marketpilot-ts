@@ -14,6 +14,8 @@ import { migrate } from "./db/migrate.js";
 import { RunRepo } from "./db/runs.js";
 import { type ExecutorDeps, executeRun } from "./executor.js";
 import { setupCheckpointer } from "./fenced-checkpointer.js";
+import { incidentTriggerLoop, releaseIncidentClaim } from "./incident-trigger.js";
+import { createKnowledge } from "./knowledge.js";
 import { createModelFactory, ModelLedger } from "./models.js";
 import { RunQueue } from "./queue.js";
 import { initTelemetry } from "./telemetry.js";
@@ -50,13 +52,33 @@ const copilotPorts = adapter ? { config: new BigMarketCopilotPort(adapter), comm
 
 const ledger = ModelLedger.fromEnv(pool, env);
 const models = createModelFactory(env, ledger);
+const ontology = loadOntology(loadOntologyYaml());
+
+// 知识库（plan-phase2.md M14）：KB_ENABLED=false 时整体关掉
+const knowledge =
+  env["KB_ENABLED"] === "false"
+    ? null
+    : createKnowledge(pool, env, { fetchJson: adapter ? (p) => adapter.request("GET", p, undefined, 30_000) : null, ontology, log: (m, e) => log(m, e) });
+async function kbBootstrap(): Promise<void> {
+  if (!knowledge) return;
+  const started = Date.now();
+  const stats = await knowledge.bootstrap();
+  log("知识库入库完成", { ...stats, ms: Date.now() - started });
+  // 有知识源失败（多半是向量接口抖动）：一分钟后再试一次，不等下一轮定时刷新
+  if (stats["failed"]) setTimeout(() => void kbBootstrap().catch((err) => log("知识库入库失败", { err: String(err) })), 60_000).unref();
+}
+// 启动时入库不阻塞领 run；失败只记日志（检索时库里有什么用什么）
+void kbBootstrap().catch((err) => log("知识库入库失败", { err: String(err) }));
+const kbRefresh = knowledge && adapter ? setInterval(() => void kbBootstrap().catch((err) => log("知识库刷新失败", { err: String(err) })), Number(env["KB_RULES_REFRESH_MS"] ?? 600_000)) : null;
+
 const deps: ExecutorDeps = {
   pool,
   owner,
-  ontology: loadOntology(loadOntologyYaml()),
+  ontology,
   breakers: new BreakerRegistry(),
   modelFor: (run) => models.modelFor(run.runId, run.agent),
   copilotFor: () => copilotPorts,
+  ...(knowledge ? { knowledge: { port: knowledge.port, rcaTool: env["KB_RCA_TOOL"] !== "off", refreshRules: (id: string) => knowledge.refreshRules(id) } } : {}),
   portFor: async (run) => {
     if (!run.datasetId) {
       if (!bigMarketPort) throw new Error("没有配置真实底座（AGENT_ADAPTER_URL），只能排查仿真数据集");
@@ -94,6 +116,11 @@ async function consumerLoop(i: number): Promise<void> {
         return "RETRY" as const;
       });
       await q.ack(msg.id);
+      // 舆情触发的 run 失败了：放掉抢占，下一次触发可以重建
+      if (outcome === "FAILED") {
+        const r = await runs.get(msg.runId).catch(() => undefined);
+        await releaseIncidentClaim(redis, msg.runId, r?.input.incidentKey).catch(() => undefined);
+      }
       if (outcome === "DRAINED" || outcome === "RETRY") {
         await queue.enqueue(msg.runId, msg.traceparent);
         await runs.markEnqueued(msg.runId);
@@ -125,7 +152,13 @@ const health = createServer((req, res) => {
 health.listen(Number(env["WORKER_HEALTH_PORT"] ?? 3001));
 
 const loops = Array.from({ length: concurrency }, (_, i) => runContext.run({ worker: owner }, () => consumerLoop(i)));
-log("worker 已启动", { owner, concurrency, model: models.name, realBase: adapter?.baseUrl ?? null });
+// 舆情突发 → RCA 的触发事件（plan-phase2.md M15）：单独一条阻塞读连接
+const triggerConn = redis.duplicate();
+const triggerLoop =
+  env["OPINION_RCA_TRIGGER"] === "off"
+    ? Promise.resolve()
+    : incidentTriggerLoop({ redis, conn: triggerConn, runs, queue, pool, owner, log: (m, e) => log(m, e), stopped: () => draining }).catch((err: unknown) => log("舆情触发循环退出", { err: String(err) }));
+log("worker 已启动", { owner, concurrency, model: models.name, realBase: adapter?.baseUrl ?? null, knowledge: knowledge?.mode ?? "off", rcaKnowledgeTool: Boolean(knowledge) && env["KB_RCA_TOOL"] !== "off" });
 
 async function shutdown(signal: string): Promise<void> {
   if (draining) return;
@@ -133,8 +166,10 @@ async function shutdown(signal: string): Promise<void> {
   log("收到退出信号，开始优雅退出", { signal });
   clearInterval(reaper);
   clearInterval(cleaner);
+  if (kbRefresh) clearInterval(kbRefresh);
   drain.abort(new Error(signal));
-  await Promise.race([Promise.allSettled(loops), new Promise((r) => setTimeout(r, 20_000))]);
+  await Promise.race([Promise.allSettled([...loops, triggerLoop]), new Promise((r) => setTimeout(r, 20_000))]);
+  triggerConn.disconnect();
   health.close();
   await telemetry.shutdown().catch(() => undefined);
   redis.disconnect();

@@ -22,10 +22,13 @@
     "@marketpilot/adapter-big-market": "workspace:*",
     "@marketpilot/adapter-fake": "workspace:*",
     "@marketpilot/agents-copilot": "workspace:*",
+    "@marketpilot/agents-faq": "workspace:*",
     "@marketpilot/agents-rca": "workspace:*",
     "@marketpilot/contracts": "workspace:*",
     "@marketpilot/harness": "workspace:*",
+    "@marketpilot/knowledge": "workspace:*",
     "@marketpilot/operators": "workspace:*",
+    "@marketpilot/opinion": "workspace:*",
     "@marketpilot/simulator": "workspace:*",
     "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/context-async-hooks": "^3.1.1",
@@ -34,7 +37,8 @@
     "@opentelemetry/resources": "^3.1.1",
     "@opentelemetry/sdk-trace": "^3.1.1",
     "ioredis": "^6.1.0",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1"

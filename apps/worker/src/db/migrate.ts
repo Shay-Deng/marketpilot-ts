@@ -168,6 +168,132 @@ const MIGRATIONS: { id: number; name: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS copilot_decision_run_idx ON copilot_decision (run_id, at);
     `,
   },
+  {
+    id: 5,
+    name: "knowledge base",
+    sql: `
+      -- 知识库（design.md §知识检索、§数据模型 knowledge_chunk；plan-phase2.md M14）
+      CREATE EXTENSION IF NOT EXISTS vector;
+      CREATE TABLE IF NOT EXISTS knowledge_chunk (
+        chunk_id    text PRIMARY KEY,
+        -- 一份文档的一个版本由 (doc_key, version, valid_from) 确定；当前版本 valid_to 为空
+        doc_key     text NOT NULL,
+        source      text NOT NULL,
+        -- 跨版本稳定的段落标识（召回评测按它比对）
+        anchor      text NOT NULL,
+        version     text NOT NULL,
+        valid_from  timestamptz NOT NULL,
+        valid_to    timestamptz,
+        -- PUBLIC 只有活动规则，能出现在给用户的答复里；其余 STAFF
+        visibility  text NOT NULL,
+        activity_id text,
+        title       text NOT NULL,
+        content     text NOT NULL,
+        -- 走元数据精确匹配的串：故障码、表名、阶段
+        exact_keys  text[] NOT NULL DEFAULT '{}',
+        -- 入库时用 Intl.Segmenter 分好的词（不装 zhparser）
+        tokens      tsvector NOT NULL,
+        embedding   vector(1024),
+        embed_model text,
+        meta        jsonb NOT NULL DEFAULT '{}',
+        created_at  timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS knowledge_chunk_doc_idx ON knowledge_chunk (doc_key, valid_to);
+      CREATE INDEX IF NOT EXISTS knowledge_chunk_tokens_idx ON knowledge_chunk USING gin (tokens);
+      CREATE INDEX IF NOT EXISTS knowledge_chunk_exact_idx ON knowledge_chunk USING gin (exact_keys);
+      -- HNSW 用 pgvector 默认参数 m=16、ef_construction=64，查询时把 ef_search 调到 100
+      CREATE INDEX IF NOT EXISTS knowledge_chunk_embedding_idx ON knowledge_chunk USING hnsw (embedding vector_cosine_ops);
+
+      -- 代码方法摘要缓存：键是方法原文哈希 + 模型名，原文没变就不再调模型
+      CREATE TABLE IF NOT EXISTS knowledge_summary_cache (
+        cache_key  text PRIMARY KEY,
+        summary    text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+
+      -- 员工确认结案：确认过的报告才进知识库
+      CREATE TABLE IF NOT EXISTS case_confirmation (
+        run_id       text PRIMARY KEY REFERENCES agent_run(run_id) ON DELETE CASCADE,
+        confirmed_by text NOT NULL,
+        note         text,
+        chunk_id     text,
+        at           timestamptz NOT NULL DEFAULT now()
+      );
+    `,
+  },
+  {
+    id: 6,
+    name: "opinion fast path",
+    sql: `
+      -- 舆情快路径（design §Agent③；plan-phase2.md M15）
+      -- 文本流里每一条的分类结果：给员工抽检、待人工复核、选代表用户；sim_label 只有文本生成器的数据有，分类不读它
+      CREATE TABLE IF NOT EXISTS opinion_text (
+        text_id     text PRIMARY KEY,
+        source      text NOT NULL,
+        activity_id text NOT NULL,
+        user_id     text NOT NULL,
+        text        text NOT NULL,
+        at          timestamptz NOT NULL,
+        has_draw    boolean NOT NULL DEFAULT false,
+        label       text,
+        level       text NOT NULL,
+        confidence  real NOT NULL,
+        detail      text NOT NULL DEFAULT '',
+        suspicious  boolean NOT NULL DEFAULT false,
+        sim_label   text,
+        sim_scenario text,
+        reviewed_label text,
+        reviewed_by text,
+        reviewed_at timestamptz,
+        classified_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS opinion_text_act_idx ON opinion_text (activity_id, label, at);
+      CREATE INDEX IF NOT EXISTS opinion_text_review_idx ON opinion_text (classified_at) WHERE level = 'NONE' AND reviewed_at IS NULL;
+
+      -- 第 2 级的已标注样本：种子样本 + 人审过的（审过立即生效）
+      CREATE TABLE IF NOT EXISTS opinion_sample (
+        sample_id   text NOT NULL,
+        embed_model text NOT NULL,
+        label       text NOT NULL,
+        text        text NOT NULL,
+        origin      text NOT NULL,
+        embedding   vector(1024) NOT NULL,
+        created_at  timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (sample_id, embed_model)
+      );
+      CREATE INDEX IF NOT EXISTS opinion_sample_embedding_idx ON opinion_sample USING hnsw (embedding vector_cosine_ops);
+
+      -- 突发事件：同一 (活动, 标签) 的一次突发跨多少窗口都是一条；判定数字都是代码算的
+      CREATE TABLE IF NOT EXISTS opinion_incident (
+        incident_key text PRIMARY KEY,
+        activity_id  text NOT NULL,
+        label        text NOT NULL,
+        status       text NOT NULL,
+        started_at   timestamptz NOT NULL,
+        alerted_at   timestamptz NOT NULL,
+        last_burst_at timestamptz NOT NULL,
+        closed_at    timestamptz,
+        affected     int NOT NULL,
+        peak_affected int NOT NULL,
+        rate         real,
+        baseline     real,
+        mode         text NOT NULL,
+        decision     jsonb NOT NULL,
+        sample_text_id text,
+        created_at   timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS opinion_incident_open_idx ON opinion_incident (activity_id, label) WHERE status = 'OPEN';
+
+      -- 舆情触发的 RCA：每个 incident 最多两次（开始一次，影响人数翻倍复查一次）
+      CREATE TABLE IF NOT EXISTS opinion_incident_run (
+        incident_key text NOT NULL REFERENCES opinion_incident(incident_key) ON DELETE CASCADE,
+        seq          int NOT NULL,
+        run_id       text NOT NULL REFERENCES agent_run(run_id) ON DELETE CASCADE,
+        at           timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (incident_key, seq)
+      );
+    `,
+  },
 ];
 
 export async function migrate(pool: pg.Pool): Promise<number[]> {

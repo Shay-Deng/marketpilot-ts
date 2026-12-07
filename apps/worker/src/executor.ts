@@ -1,7 +1,8 @@
 import { compileCopilotGraph, runCopilot } from "@marketpilot/agents-copilot";
+import { runFaq } from "@marketpilot/agents-faq";
 import { compileRcaGraph, type RcaDeps, runRca } from "@marketpilot/agents-rca";
-import { type CopilotConfigPort, CopilotRunInput, type MarketingCommandPort, type MarketingReadPort, type RunEventDraft } from "@marketpilot/contracts";
-import { type BreakerRegistry, createReadPortTools, type ModelGateway, ToolRegistry } from "@marketpilot/harness";
+import { type CopilotConfigPort, CopilotRunInput, type KnowledgePort, type MarketingCommandPort, type MarketingReadPort, type RunEventDraft } from "@marketpilot/contracts";
+import { type BreakerRegistry, createKnowledgeTool, createReadPortTools, type ModelGateway, ToolRegistry } from "@marketpilot/harness";
 import type { Ontology } from "@marketpilot/operators";
 import { context } from "@opentelemetry/api";
 import type pg from "pg";
@@ -28,6 +29,14 @@ export interface ExecutorDeps {
   portFor: (run: RunRow) => Promise<{ port: MarketingReadPort; reportedAt?: string }>;
   // Copilot 的配置读端口和命令端口；没配置真实底座时为空，Copilot run 直接失败
   copilotFor?: (run: RunRow) => { config: CopilotConfigPort; commands: MarketingCommandPort } | null;
+  // 知识检索（plan-phase2.md M14）：RCA 多一个只读工具 searchKnowledge（员工范围）；faq run 用 PUBLIC 范围查活动规则
+  knowledge?: {
+    port: KnowledgePort;
+    // RCA 是否挂 searchKnowledge（KB_RCA_TOOL=off 时不挂，用来做前后对比）
+    rcaTool: boolean;
+    // 答疑前刷新这场活动的规则（规则改了就出新版本）；失败不影响答疑
+    refreshRules?: (activityId: string) => Promise<void>;
+  };
   lease?: LeaseOptions;
   // 事件落库；默认 RunRepo.appendEvent（落库后 NOTIFY）
   sink?: (e: RunEventDraft) => Promise<void>;
@@ -81,10 +90,13 @@ async function execute(d: ExecutorDeps, runs: RunRepo, keeper: LeaseKeeper, run:
     await audit.write(runId, d.owner, "run.lease_acquired", { fence: lease.fence, attempt: run.attempts });
 
     if (run.agent === "copilot") return await executeCopilot(d, runs, keeper, run, { emit, coalescer, tracing, audit, signal, log });
+    if (run.agent === "faq") return await executeFaq(d, runs, keeper, run, { emit, coalescer, tracing, audit, signal, log });
 
     const { port, reportedAt } = await d.portFor(run);
     const registry = new ToolRegistry();
     for (const t of createReadPortTools(port)) registry.register(t);
+    // 只查真实底座时挂知识检索：仿真数据集的 run 用不上底座的知识
+    if (d.knowledge?.rcaTool && !run.datasetId) registry.register(createKnowledgeTool(d.knowledge.port, "STAFF"));
     const recordAudit = audit.toolRecorder(d.owner);
     const deps: RcaDeps = {
       registry,
@@ -143,6 +155,47 @@ async function execute(d: ExecutorDeps, runs: RunRepo, keeper: LeaseKeeper, run:
     }
     return "FAILED";
   }
+}
+
+// "规则看不懂"类反馈的答疑（plan-phase2.md M14）：没有 checkpoint，中途被打断就整段重跑（检索结果按 stepId 去重复用）
+async function executeFaq(d: ExecutorDeps, runs: RunRepo, keeper: LeaseKeeper, run: RunRow, c: ExecCtx): Promise<ExecOutcome> {
+  const runId = run.runId;
+  if (!d.knowledge) throw new Error("没有配置知识库，规则答疑不可用");
+  const activityId = run.input.activityId;
+  if (!activityId) throw new Error("规则答疑缺少活动 id");
+  const question = run.input.ticketText.slice(run.input.ticketText.indexOf("反馈：") + 3) || run.input.ticketText;
+  try {
+    await d.knowledge.refreshRules?.(activityId);
+  } catch (err) {
+    c.log("刷新活动规则失败，用库里已有的版本", { activityId, err: String(err) });
+  }
+  const registry = new ToolRegistry().register(createKnowledgeTool(d.knowledge.port, "PUBLIC"));
+  const recordAudit = c.audit.toolRecorder(d.owner);
+  const report = await runFaq(
+    {
+      registry,
+      model: c.tracing.wrapModel(d.modelFor(run)),
+      evidence: new PgEvidenceStore(d.pool),
+      results: new PgResultStore(d.pool),
+      invocations: new PgInvocationLog(d.pool),
+      breakers: d.breakers,
+      emit: c.emit,
+      record: async (r) => {
+        c.tracing.recordTool(r);
+        await recordAudit(r);
+      },
+    },
+    // 规则按用户问的那一刻（从抽奖记录点进来时是那次抽奖）生效的版本
+    { runId, question, activityId, ...((run.input.drawAt ?? run.input.reportedAt) ? { at: (run.input.drawAt ?? run.input.reportedAt)! } : {}) },
+    c.signal,
+  );
+  await c.coalescer.flush();
+  c.tracing.endNode();
+  const durationMs = Date.now() - Date.parse(run.createdAt);
+  if (!(await runs.finish(keeper.lease, "DONE", { report, stats: { steps: 2, modelRounds: report.mode === "NO_MATCH" ? 0 : 1, durationMs } }))) return "LOST";
+  await c.emit({ runId, type: "faq.completed", payload: { report, durationMs } });
+  c.log("答疑完成", { mode: report.mode, citations: report.citations.length });
+  return "DONE";
 }
 
 interface ExecCtx {
