@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { FaqMockModel, runFaq } from "@marketpilot/agents-faq";
+import { FaqMockModel, runFaq } from "@marketpilot/rules-qa";
 import { suggestedActions } from "@marketpilot/agents-rca";
 import { FaqReport, type KnowledgePort, type KnowledgeVisibility, type SearchKnowledgeInput, SearchKnowledgeResult } from "@marketpilot/contracts";
 import { createKnowledgeTool, endpointsFromEnv, InMemoryEvidenceStore, InMemoryResultStore, OpenAiCompatibleGateway, ToolRegistry } from "@marketpilot/harness";
@@ -144,12 +144,24 @@ async function main(): Promise<boolean> {
     faq = async (question) => {
       const f = await gw.call<{ feedbackId: string; kind: string }>("POST", "/raffle/feedback", { userId, activityId: "100301", content: question, category: "RULES" });
       const started = Date.now();
+      // 反馈先落成工单，分诊成规则看不懂后才有答疑 run
+      let runId: string | null = null;
       for (;;) {
-        const run = await gw.call<{ status: string; report: unknown }>("GET", `/runs/${f.feedbackId}`);
+        if (!runId) {
+          const t = await gw.call<{ runId: string | null; label: string | null }>("GET", `/tickets/${f.feedbackId}`);
+          if (t.label && t.label !== "RULES_CONFUSED") return null;
+          runId = t.runId;
+          if (!runId) {
+            if (Date.now() - started > 90_000) throw new Error(`答疑 ${f.feedbackId} 90 秒没分诊`);
+            await new Promise((r) => setTimeout(r, 1000));
+            continue;
+          }
+        }
+        const run = await gw.call<{ status: string; report: unknown }>("GET", `/runs/${runId}`);
         if (["DONE", "FAILED", "CANCELLED"].includes(run.status)) {
           const report = FaqReport.safeParse(run.report);
           if (!report.success) return null;
-          const evs = await gw.call<{ source: string; payload: unknown }[]>("GET", `/runs/${f.feedbackId}/evidence`);
+          const evs = await gw.call<{ source: string; payload: unknown }[]>("GET", `/runs/${runId}/evidence`);
           const hits = evs.flatMap((e) => {
             const p = SearchKnowledgeResult.safeParse(e.payload);
             return p.success ? p.data.hits : [];

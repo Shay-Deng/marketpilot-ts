@@ -12,6 +12,9 @@ export interface GenerateOptions {
   seed: number;
   users?: number;
   distractor?: boolean;
+  // 归并评测（design.md §工单分诊与归并评测集）：额外把这么多用户加进黑名单，混入"黑名单接管"的投诉人。
+  //   用单独的随机数挑人，不影响主流程的随机序列：不传时生成的数据和原来逐字节一致
+  blacklistExtra?: number;
 }
 
 const DAY = "2026-11-20";
@@ -78,7 +81,7 @@ const fromSec = (sec: number) =>
   [Math.floor(sec / 3600), Math.floor((sec % 3600) / 60), sec % 60].map((n) => String(n).padStart(2, "0")).join(":");
 
 export function datasetIdFor(o: GenerateOptions): string {
-  return `ds_${o.scenario}_s${o.seed}_u${o.users ?? 200}${o.distractor ? "_d" : ""}`;
+  return `ds_${o.scenario}_s${o.seed}_u${o.users ?? 200}${o.distractor ? "_d" : ""}${o.blacklistExtra ? `_b${o.blacklistExtra}` : ""}`;
 }
 
 export function generateDataset(o: GenerateOptions): FakeDataset {
@@ -142,6 +145,14 @@ export function generateDataset(o: GenerateOptions): FakeDataset {
 
   // ---------- 名单 ----------
   const blacklist = sc === "F6" ? [target] : [];
+  if (o.blacklistExtra) {
+    const pickRng = new Rng(o.seed * 7919 + 17);
+    const pool = users.filter((u) => u !== target);
+    while (blacklist.length < Math.min(o.blacklistExtra, pool.length) + (sc === "F6" ? 1 : 0)) {
+      const u = pickRng.pick(pool);
+      if (!blacklist.includes(u)) blacklist.push(u);
+    }
+  }
   const riskList: FakeDataset["riskList"] =
     sc === "F7" ? [{ userId: target, level: "HIGH", listedAt: iso("08:30:00"), reason: "与已知团伙共用设备 3 台" }] : [];
 

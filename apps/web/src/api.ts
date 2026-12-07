@@ -138,7 +138,7 @@ export interface RunDetail {
 
 // 排查台看的工单原文：用户原话、针对的抽奖、回给用户的答复
 export interface TicketView {
-  source: "feedback" | "console";
+  source: "feedback" | "console" | "sim";
   createdAt: string;
   userId: string | null;
   activityId: string | null;
@@ -147,6 +147,11 @@ export interface TicketView {
   drawAwardId?: string | null;
   reportedAt: string | null;
   kind?: "RESULT" | "RULES";
+  // 入口分诊的结果（design §工作流③）；排查台直接提交的 run 没有
+  label?: TriageLabel | null;
+  signals?: TriageSignals | null;
+  incidentKey?: string | null;
+  groupKey?: string | null;
   userReply: { state: "PROCESSING" | "ANSWERED"; reply: string; citations?: { title: string }[] } | null;
 }
 
@@ -238,63 +243,101 @@ export interface ManagedActivityRow {
 
 const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
 
-// ---- 舆情快路径（plan-phase2.md M15）----
-export interface OpinionScenario {
-  id: string;
-  name: string;
-  label: string | null;
-  minutes: number;
-  perMinute: number;
-}
-export interface OpinionRunning {
-  runTag: string;
-  scenario: string;
-  name: string;
-  activityId: string;
-  texts: number;
-  startedAt: string;
-  endsAt: string;
-}
-export interface OpinionStatus {
-  lastHour: { total: number; levels: Record<string, number>; twoLevelShare: number | null };
-  pendingReview: number;
-  openIncidents: number;
-  samples: Record<string, number>;
-  stream: { length: number; pending: number; lag: number | null };
-  scenario: OpinionRunning | null;
-  labels: Record<string, string>;
-  scenarios: OpinionScenario[];
-}
-export interface OpinionText {
-  textId: string;
-  source: string;
-  activityId: string;
-  userId: string;
-  text: string;
-  at: string;
-  label: string | null;
-  level: string;
-  confidence: number;
-  detail: string;
+// ---- 工单分诊与归并（design.md §工作流③）----
+export type TriageLabel = "RESULT_WRONG" | "SYSTEM_ERROR" | "RULES_CONFUSED" | "IRRELEVANT";
+export const LABEL_NAMES: Record<TriageLabel, string> = { RESULT_WRONG: "结果不对", SYSTEM_ERROR: "系统报错", RULES_CONFUSED: "规则看不懂", IRRELEVANT: "无关" };
+export interface TriageSignals {
+  category: TriageLabel | null;
+  rule: { label: TriageLabel; rule: string } | null;
+  model: TriageLabel | null;
+  modelError: string | null;
+  final: TriageLabel;
+  reason: string;
   suspicious: boolean;
-  simLabel: string | null;
-  reviewedLabel: string | null;
 }
-export interface OpinionIncident {
+export interface TicketRow {
+  ticketId: string;
+  source: "RAFFLE" | "CONSOLE" | "SIM";
+  userId: string;
+  activityId: string;
+  content: string;
+  category: string;
+  drawAt: string | null;
+  reportedAt: string;
+  createdAt: string;
+  status: "NEW" | "TRIAGING" | "ROUTED" | "ANSWERED" | "FAILED";
+  label: TriageLabel | null;
+  signals: TriageSignals | null;
+  runId: string | null;
+  incidentKey: string | null;
+  member: { status: string; groupKey: string | null; rank: number; result: string | null } | null;
+  error: string | null;
+  userReply: { state: "PROCESSING" | "ANSWERED"; reply: string; citations?: { title: string }[] };
+}
+export interface IncidentProgress {
+  attached: number;
+  grouped: number;
+  verified: number;
+  carded: number;
+  reissued: number;
+  answered: number;
+  manual: number;
+  pending: number;
+  mismatched: number;
+}
+export interface Incident {
   incidentKey: string;
   activityId: string;
-  label: string;
+  label: TriageLabel;
   status: "OPEN" | "CLOSED";
-  startedAt: string;
-  alertedAt: string;
-  lastBurstAt: string;
+  openedAt: string;
+  lastTicketAt: string;
   closedAt: string | null;
-  affected: number;
-  peakAffected: number;
-  rate: number | null;
-  baseline: number | null;
-  mode: "RATE" | "ABSOLUTE";
-  rcaRuns: { runId: string; reason: "OPEN" | "DOUBLED"; status: string; verdict: string | null }[];
+  burst: boolean;
+  burstAt: string | null;
+  burstReason: string | null;
+  progress: IncidentProgress;
+}
+export interface IncidentGroup {
+  groupKey: string;
+  kind: "FAULT" | "EXPECTED" | "NONE";
+  stage: string | null;
+  invariantId: string | null;
+  code: string | null;
+  repTicketId: string | null;
+  runId: string | null;
+  attempts: number;
+  verdict: string | null;
+  expectedCode: string | null;
+  conclusion: "REISSUE" | "FIX_FIRST" | "NOT_FAULT" | "MANUAL" | null;
+  divergent: boolean;
+  counts: Record<string, number>;
+}
+export interface ReissueCard {
+  cardId: string;
+  groupKey: string;
+  runId: string | null;
+  status: "OPEN" | "EXECUTING" | "DONE" | "REJECTED";
+  createdAt: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  members: { ticketId: string; userId: string; orderId: string | null; awardId: string | null; status: string; result: string | null }[];
+}
+export interface IncidentDetail {
+  incident: Incident;
+  groups: IncidentGroup[];
+  cards: ReissueCard[];
+  ungrouped: number;
+  members: { ticketId: string; userId: string; rank: number; status: string; groupKey: string | null; orderId: string | null; awardId: string | null; mismatches: number; cardId: string | null; result: string | null }[];
+  lastBurstCheck: { burst: boolean; distinct: number; baseline: number | null; reason: string; minuteMs: number } | null;
+}
+export interface BurstDemoState {
+  state: "IDLE" | "INJECTING" | "FILING" | "DONE" | "FAILED";
+  stuckUsers?: number;
+  stuck?: number;
+  filed?: number;
+  error?: string;
+  at?: string;
 }
 
 export const api = {
@@ -334,11 +377,15 @@ export const api = {
   copilotRevise: (id: string, approver: string, feedback: string) => req<unknown>(`/copilot/runs/${id}/revise`, post({ approver, feedback })),
   copilotActivities: () => req<ManagedActivityRow[]>("/copilot/activities"),
   kbStatus: () => req<KbStatus>("/kb/status"),
-  opinionStatus: () => req<OpinionStatus>("/opinion/status"),
-  opinionTexts: (q: Record<string, string>) => req<OpinionText[]>(`/opinion/texts?${new URLSearchParams(q).toString()}`),
-  opinionIncidents: () => req<OpinionIncident[]>("/opinion/incidents"),
-  opinionReview: (textId: string, label: string) => req<OpinionText & { sampleAdded: boolean }>(`/opinion/texts/${encodeURIComponent(textId)}/review`, post({ label })),
-  opinionInject: (scenario: string, activityId: string) => req<OpinionRunning>("/opinion/inject", post({ scenario, activityId })),
+  tickets: (q: Record<string, string>) => req<{ tickets: TicketRow[]; stats: { label: TriageLabel | null; status: string; n: number }[] }>(`/tickets?${new URLSearchParams(q).toString()}`),
+  submitTicket: (t: { userId: string; activityId: string; content: string; category: string }) => req<TicketRow>("/tickets", post(t)),
+  generateTickets: (count: number, activityId: string) => req<{ seed: number; tickets: unknown[] }>("/tickets/generate", post({ count, activityId })),
+  incidents: () => req<Incident[]>("/incidents"),
+  incident: (key: string) => req<IncidentDetail>(`/incidents/${encodeURIComponent(key)}`),
+  approveCard: (id: string, approver: string, exclude: string[]) => req<{ results: { ticketId: string; userId: string; status: string; message: string }[] }>(`/cards/${id}/approve`, post({ approver, exclude })),
+  rejectCard: (id: string, approver: string, reason: string) => req<unknown>(`/cards/${id}/reject`, post({ approver, ...(reason.trim() ? { reason: reason.trim() } : {}) })),
+  burstDemo: () => req<BurstDemoState>("/incidents/burst-demo"),
+  startBurstDemo: (stuckUsers: number) => req<BurstDemoState>("/incidents/burst-demo", post({ stuckUsers })),
   kbSearch: (q: Record<string, string>) => req<KbResult>(`/kb/search?${new URLSearchParams(q).toString()}`),
   kbReindex: () => req<Record<string, unknown>>("/kb/reindex", post({})),
   confirmation: (runId: string) => req<CaseConfirmation>(`/runs/${runId}/confirm`),

@@ -25,6 +25,8 @@ export interface RcaInput {
   reportedAt?: string | undefined;
   drawAt?: string | undefined;
   drawAwardId?: string | undefined;
+  // 分诊在入口已经做过的抽取（design §工作流③）：有就不再调模型
+  extracted?: { userId: string; activityId: string; claim: string } | undefined;
 }
 
 export interface Extracted {

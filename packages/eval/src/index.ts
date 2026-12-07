@@ -6,4 +6,5 @@ export * from "./metrics.js";
 export * from "./report.js";
 export * from "./copilot.js";
 export * from "./kb.js";
-export * from "./opinion.js";
+export * from "./triage.js";
+export * from "./merge.js";

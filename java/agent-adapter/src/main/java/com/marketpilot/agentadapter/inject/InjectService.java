@@ -85,6 +85,11 @@ public class InjectService {
     public record Injected(String scenario, String targetUserId, String activityId, String ticketText, Map<String, Object> expected, String reportedAt, Map<String, Object> notes) {}
 
     public synchronized Injected inject(String scenario, long seed) {
+        return inject(scenario, seed, 3);
+    }
+
+    // stuckUsers：F1 卡住多少个用户（默认 3；工单突发演示要 50 人以上，最多 80）。其余场景忽略
+    public synchronized Injected inject(String scenario, long seed, int stuckUsers) {
         if (!props.inject().enabled()) throw ApiException.denied("故障注入器没有打开（AGENT_INJECT_ENABLED=true 只用于测试环境）");
         if (!List.of("F1", "F2", "F3", "F4", "F5", "F6", "F7").contains(scenario)) {
             throw ApiException.invalid("真实底座支持注入 F1～F7");
@@ -100,17 +105,24 @@ public class InjectService {
         String target = "mp_" + tag;
         List<String> background = new ArrayList<>();
         for (int i = 1; i <= 6; i++) background.add("mp_" + tag + "_bg" + i);
+        if (stuckUsers < 1 || stuckUsers > 80) throw ApiException.invalid("stuckUsers 取 1～80");
+        // F1 批量：只有抽中随机积分的才算卡住，按 3 倍准备候选人，故障窗口开始前一起充好次数
+        List<String> extra = new ArrayList<>();
+        if ("F1".equals(scenario) && stuckUsers > 3) {
+            for (int i = 1; i <= stuckUsers * 3; i++) extra.add("mp_" + tag + "_s" + i);
+        }
 
         call("GET", "/api/v1/raffle/activity/armory?activityId=" + ACTIVITY_ID, null);
         List<String> all = new ArrayList<>(background);
         all.add(target);
+        all.addAll(extra);
         for (String u : all) recharge(u);
         for (String u : all) waitAccount(u);
 
         Map<String, Object> notes = new LinkedHashMap<>();
         if (!refilled.isEmpty()) notes.put("refilledAwards", refilled);
         return switch (scenario) {
-            case "F1" -> f1(target, background, notes);
+            case "F1" -> f1(target, background, extra, Math.max(3, stuckUsers), notes);
             case "F2" -> f2(target, background, notes);
             case "F3" -> f3(target, background, notes);
             case "F4" -> f4(target, background, notes);
@@ -468,7 +480,7 @@ public class InjectService {
         throw new IllegalStateException("策略 " + sid + " 没有随机积分奖品");
     }
 
-    private Injected f1(String target, List<String> background, Map<String, Object> notes) {
+    private Injected f1(String target, List<String> background, List<String> extra, int want, Map<String, Object> notes) {
         LocalDateTime now = LocalDateTime.now(base.zone());
         Map<Integer, String> keys = awardKeys(strategyId());
         // 候选用户在故障期间各抽一次，只留下抽中随机积分（user_credit_random）的：这类奖品发放后会回写到账状态，
@@ -477,6 +489,7 @@ public class InjectService {
         List<String> candidates = new ArrayList<>();
         candidates.add(target);
         candidates.addAll(background);
+        candidates.addAll(extra);
         List<String> stuck = new ArrayList<>();
         List<String> skipped = new ArrayList<>();
         int next = 0;
@@ -484,7 +497,7 @@ public class InjectService {
             putRejectPolicy();
             // 等策略生效后再抽奖
             sleep(1500);
-            while (next < candidates.size() && stuck.size() < 3) {
+            while (next < candidates.size() && stuck.size() < want) {
                 String u = candidates.get(next++);
                 JsonNode d = draw(u);
                 if (CREDIT_AWARD_KEY.equals(keys.get(d.path("awardId").asInt()))) stuck.add(u);

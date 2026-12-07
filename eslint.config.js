@@ -17,6 +17,12 @@ const BOUNDARIES = [
       "agents 只能依赖 @marketpilot/contracts、harness、operators（CLAUDE.md 硬约束 2）。adapter 由 apps/worker 注入。",
   },
   {
+    // 固定工作流（工单分诊、规则答疑）和 agents 同一条依赖规则（design.md §工作流④ 代码位置）
+    files: ["packages/workflows/**"],
+    allow: ["contracts", "harness", "operators"],
+    message: "workflows 只能依赖 @marketpilot/contracts、harness、operators，和 agents 同一条规则。adapter 由 apps/worker 注入。",
+  },
+  {
     // contracts 是最底层的公共契约，不依赖任何内部包
     files: ["packages/contracts/**"],
     allow: [],

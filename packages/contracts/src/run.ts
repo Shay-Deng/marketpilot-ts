@@ -39,8 +39,19 @@ export const SubmitRunRequest = z.object({
     drawAt: IsoDateTime.optional(),
     // 用户在页面上看到的这次抽奖的奖品：连抽时用来从相邻几笔里挑准是哪一笔
     drawAwardId: Id.optional(),
-    // 舆情突发触发的排查（design §不重复触发）：run 失败时按它释放抢占，下次触发可以重建
+    // 工单归并触发的排查（design §不重复触发）：这一组的代表，run 结束后由代码把结论挂到组上
     incidentKey: z.string().min(8).max(80).optional(),
+    groupKey: z.string().min(1).max(200).optional(),
+    // 对应的工单（抽奖页反馈、规则答疑）
+    ticketId: Id.optional(),
+    // 分诊在入口已经做过的隔离抽取：RCA 直接用，不再抽第二遍
+    extracted: z
+      .object({
+        userId: Id,
+        activityId: Id,
+        claim: z.string().min(1).max(200),
+      })
+      .optional(),
   }),
   // 仿真底座的数据集 id（plan.md §3 #18），只在接仿真底座时使用
   datasetId: Id.optional(),

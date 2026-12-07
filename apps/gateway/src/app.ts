@@ -16,6 +16,7 @@ import {
   PgEvidenceStore,
   RunQueue,
   RunRepo,
+  TicketRepo,
   withSpan,
 } from "@marketpilot/worker";
 import Fastify, {
@@ -38,9 +39,7 @@ import { registerFeedback } from "./feedback.js";
 import { registerCopilot } from "./copilot.js";
 import { type RealBaseDeps, registerRealBase } from "./real-base.js";
 import { registerKnowledge } from "./knowledge.js";
-import { pushText, registerOpinion } from "./opinion.js";
-import type { Embedder } from "@marketpilot/knowledge";
-import type { SampleStore } from "@marketpilot/opinion";
+import { registerTickets } from "./tickets.js";
 
 // gateway（design.md §接入层、§SSE 事件类型；plan.md M7 / M8）
 // 提交和订阅分开：POST /runs 立即返回 runId；GET /runs/:id/events 订阅 SSE，支持 Last-Event-ID 续传
@@ -80,10 +79,6 @@ export interface GatewayDeps {
   deepProbe?: () => Promise<DeepHealth>;
   // 知识库（plan-phase2.md M14）；没配时知识库接口返回 503
   knowledge?: KnowledgeRuntime | null;
-  // 舆情快路径（plan-phase2.md M15）：人工复核进样本库要算向量；没配时复核只改标签
-  opinionSamples?: { store: SampleStore; embedder: Embedder } | null;
-  // 抽奖页反馈进舆情文本流；默认开
-  opinionStream?: boolean;
 }
 
 const TERMINAL_EVENTS = new Set([
@@ -107,6 +102,7 @@ export function buildApp(d: GatewayDeps): FastifyInstance {
     bodyLimit: 64 * 1024,
   });
   const runs = new RunRepo(d.pool);
+  const tickets = new TicketRepo(d.pool);
   const queue = new RunQueue(d.redis);
   const fakeStore = new PgFakeStore(d.pool);
   const evidence = new PgEvidenceStore(d.pool);
@@ -268,13 +264,12 @@ export function buildApp(d: GatewayDeps): FastifyInstance {
   registerFeedback(app, {
     pool: d.pool,
     runs,
-    queue,
+    tickets,
     ledger: d.ledger,
     fail,
     rateLimited,
-    textStream: d.opinionStream === false ? null : (t) => pushText(d.redis, t),
   });
-  registerOpinion(app, { pool: d.pool, redis: d.redis, samples: d.opinionSamples ?? null, fail, rateLimited });
+  registerTickets(app, { pool: d.pool, redis: d.redis, runs, tickets, base: d.realBase ?? null, fail, rateLimited });
   registerKnowledge(app, { pool: d.pool, runs, knowledge: d.knowledge ?? null, fail, rateLimited });
 
   // ---------- run ----------

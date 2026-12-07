@@ -239,12 +239,12 @@ importers:
       '@marketpilot/operators':
         specifier: workspace:*
         version: link:../../packages/operators
-      '@marketpilot/opinion':
-        specifier: workspace:*
-        version: link:../../packages/opinion
       '@marketpilot/simulator':
         specifier: workspace:*
         version: link:../../tools/simulator
+      '@marketpilot/triage':
+        specifier: workspace:*
+        version: link:../../packages/workflows/triage
       '@marketpilot/worker':
         specifier: workspace:*
         version: link:../worker
@@ -267,40 +267,6 @@ importers:
       '@opentelemetry/sdk-trace':
         specifier: ^3.1.1
         version: 3.1.1(@opentelemetry/api@1.10.0)
-      '@types/pg':
-        specifier: ^8.23.1
-        version: 8.23.1
-
-  apps/opinion:
-    dependencies:
-      '@marketpilot/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
-      '@marketpilot/harness':
-        specifier: workspace:*
-        version: link:../../packages/harness
-      '@marketpilot/knowledge':
-        specifier: workspace:*
-        version: link:../../packages/knowledge
-      '@marketpilot/operators':
-        specifier: workspace:*
-        version: link:../../packages/operators
-      '@marketpilot/opinion':
-        specifier: workspace:*
-        version: link:../../packages/opinion
-      '@marketpilot/worker':
-        specifier: workspace:*
-        version: link:../worker
-      ioredis:
-        specifier: ^6.1.0
-        version: 6.1.0
-      pg:
-        specifier: ^8.23.1
-        version: 8.23.1
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-    devDependencies:
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
@@ -353,9 +319,6 @@ importers:
       '@marketpilot/agents-copilot':
         specifier: workspace:*
         version: link:../../packages/agents/copilot
-      '@marketpilot/agents-faq':
-        specifier: workspace:*
-        version: link:../../packages/agents/faq
       '@marketpilot/agents-rca':
         specifier: workspace:*
         version: link:../../packages/agents/rca
@@ -371,12 +334,15 @@ importers:
       '@marketpilot/operators':
         specifier: workspace:*
         version: link:../../packages/operators
-      '@marketpilot/opinion':
+      '@marketpilot/rules-qa':
         specifier: workspace:*
-        version: link:../../packages/opinion
+        version: link:../../packages/workflows/rules-qa
       '@marketpilot/simulator':
         specifier: workspace:*
         version: link:../../tools/simulator
+      '@marketpilot/triage':
+        specifier: workspace:*
+        version: link:../../packages/workflows/triage
       '@opentelemetry/api':
         specifier: ^1.10.0
         version: 1.10.0
@@ -455,18 +421,6 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
-  packages/agents/faq:
-    dependencies:
-      '@marketpilot/contracts':
-        specifier: workspace:*
-        version: link:../../contracts
-      '@marketpilot/harness':
-        specifier: workspace:*
-        version: link:../../harness
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-
   packages/agents/rca:
     dependencies:
       '@langchain/core':
@@ -508,9 +462,6 @@ importers:
       '@marketpilot/agents-copilot':
         specifier: workspace:*
         version: link:../agents/copilot
-      '@marketpilot/agents-faq':
-        specifier: workspace:*
-        version: link:../agents/faq
       '@marketpilot/agents-rca':
         specifier: workspace:*
         version: link:../agents/rca
@@ -526,12 +477,15 @@ importers:
       '@marketpilot/operators':
         specifier: workspace:*
         version: link:../operators
-      '@marketpilot/opinion':
+      '@marketpilot/rules-qa':
         specifier: workspace:*
-        version: link:../opinion
+        version: link:../workflows/rules-qa
       '@marketpilot/simulator':
         specifier: workspace:*
         version: link:../../tools/simulator
+      '@marketpilot/triage':
+        specifier: workspace:*
+        version: link:../workflows/triage
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -593,30 +547,32 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(vitest@5.1.2)
 
-  packages/opinion:
+  packages/workflows/rules-qa:
     dependencies:
       '@marketpilot/contracts':
         specifier: workspace:*
-        version: link:../contracts
+        version: link:../../contracts
       '@marketpilot/harness':
         specifier: workspace:*
-        version: link:../harness
-      '@marketpilot/knowledge':
-        specifier: workspace:*
-        version: link:../knowledge
-      '@marketpilot/operators':
-        specifier: workspace:*
-        version: link:../operators
-      pg:
-        specifier: ^8.23.1
-        version: 8.23.1
+        version: link:../../harness
       zod:
         specifier: ^4.6.7
         version: 4.6.7
-    devDependencies:
-      '@types/pg':
-        specifier: ^8.23.1
-        version: 8.23.1
+
+  packages/workflows/triage:
+    dependencies:
+      '@marketpilot/contracts':
+        specifier: workspace:*
+        version: link:../../contracts
+      '@marketpilot/harness':
+        specifier: workspace:*
+        version: link:../../harness
+      '@marketpilot/operators':
+        specifier: workspace:*
+        version: link:../../operators
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   tools/loadtest: {}
 

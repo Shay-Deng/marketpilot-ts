@@ -26,7 +26,8 @@ public class InjectController {
     public InjectService.Injected inject(@RequestBody JsonNode body) {
         String scenario = body.path("scenario").asText();
         long seed = body.path("seed").asLong(System.currentTimeMillis());
-        return svc.inject(scenario, seed);
+        int stuckUsers = body.path("stuckUsers").asInt(3);
+        return svc.inject(scenario, seed, stuckUsers);
     }
 
     // 恢复注入改过的底座状态（Redis 库存、规则树连线）；下一次注入前也会自动恢复

@@ -16,3 +16,4 @@ export * from "./lifecycle.js";
 export * from "./read-port-tools.js";
 export * from "./model/gateway.js";
 export * from "./knowledge-tool.js";
+export * from "./ticket-extract.js";

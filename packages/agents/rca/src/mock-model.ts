@@ -1,6 +1,6 @@
-import type { ModelGateway, ModelRequest, ModelResponse } from "@marketpilot/harness";
-import type { DecideArgs, ExtractArgs, SubmitReportArgs } from "./schemas.js";
-import type { DecideView, ExtractView, ReportView } from "./views.js";
+import { type ModelGateway, type ModelRequest, type ModelResponse, mockExtract } from "@marketpilot/harness";
+import type { DecideArgs, SubmitReportArgs } from "./schemas.js";
+import type { DecideView, ReportView } from "./views.js";
 
 // Mock 模型（plan.md M5：测试和 CI 用）：按结构化状态视图出剧本，行为和一个"守规矩的模型"一样，
 // 另外提供几种故意犯错的模式，用来验证校验和评测门禁能拦住
@@ -27,19 +27,13 @@ export class MockModel implements ModelGateway {
     this.calls.push(req.purpose);
     if (this.o.fail) throw new Error("mock 模型故意失败");
     let raw: unknown;
-    if (req.purpose === "extract") raw = this.extract(req.state as ExtractView);
+    if (req.purpose === "extract") raw = mockExtract((req.state as { ticketText: string }).ticketText);
     else if (req.purpose === "decide") raw = this.decide(req.state as DecideView);
     else if (req.purpose === "report") raw = this.report(req.state as ReportView);
     else throw new Error(`mock 模型不认识用途 ${req.purpose}`);
     // 和真实网关一样，先整理再按函数 schema 校验
     const args = req.fn.schema.parse(req.fn.normalize ? req.fn.normalize(raw) : raw);
     return { args, model: "mock", usage: { promptTokens: 0, completionTokens: 0 }, fallback: false };
-  }
-
-  private extract(v: ExtractView): ExtractArgs {
-    const user = /用户\s*([A-Za-z0-9_-]+)/.exec(v.ticketText)?.[1] ?? null;
-    const activity = /活动\s*([A-Za-z0-9_-]+)/.exec(v.ticketText)?.[1] ?? null;
-    return { userId: user, activityId: activity, claim: "用户反馈抽中的奖品没有到账" };
   }
 
   private decide(v: DecideView): DecideArgs {

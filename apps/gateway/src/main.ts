@@ -5,8 +5,6 @@ import { fileURLToPath } from "node:url";
 import { AgentAdapterClient, BigMarketOps } from "@marketpilot/adapter-big-market";
 import { loadOntologyYaml } from "@marketpilot/adapter-fake";
 import { loadOntology } from "@marketpilot/operators";
-import { kbModelsFromEnv } from "@marketpilot/knowledge";
-import { PgSampleStore } from "@marketpilot/opinion";
 import { endpointsFromEnv } from "@marketpilot/harness";
 import { mockModelFor, runSuite, summarize } from "@marketpilot/eval";
 import { PgFakeStore } from "@marketpilot/simulator";
@@ -97,14 +95,9 @@ const knowledge =
         log: (msg, extra) => app.log.info(extra ?? {}, msg),
       });
 
-// 舆情（plan-phase2.md M15）：人工复核的文本进第 2 级样本库，要和舆情进程用同一个向量模型
-const opinionEmbedder = kbModelsFromEnv(env).embedder;
-
 const app = buildApp({
   pool,
   knowledge,
-  opinionSamples: { store: new PgSampleStore(pool), embedder: opinionEmbedder },
-  opinionStream: env["OPINION_ENABLED"] !== "false",
   redis,
   hub,
   ledger,

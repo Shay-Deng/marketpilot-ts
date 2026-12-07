@@ -3,10 +3,6 @@ import type { EvidenceRef, Extracted } from "./state.js";
 
 // 给模型网关的结构化状态视图：真实模型看渲染后的文本，Mock 模型按这里的结构出剧本
 
-export interface ExtractView {
-  ticketText: string;
-}
-
 export interface DecideView {
   extracted: Extracted;
   breakResult: BreakResult | null;

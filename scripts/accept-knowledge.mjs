@@ -37,12 +37,14 @@ async function call(method, path, body) {
 
 const search = (q, extra = {}) => call("GET", `/kb/search?${new URLSearchParams({ q, ...extra }).toString()}`);
 
+// 反馈先落成工单、由 worker 入口分诊（design §工作流③）：用员工接口看分诊结果，规则问题等到答复
 async function feedback(userId, content, category = "AUTO") {
   const f = await call("POST", "/raffle/feedback", { userId, activityId: "100301", content, category });
   const started = Date.now();
   for (;;) {
-    const v = await call("GET", `/raffle/feedback/${f.feedbackId}?userId=${userId}`);
-    if (v.state === "ANSWERED" || v.kind === "RESULT") return v;
+    const t = await call("GET", `/tickets/${f.feedbackId}`);
+    const v = { kind: t.label === "RULES_CONFUSED" ? "RULES" : "RESULT", label: t.label, ...t.userReply };
+    if (t.label && (v.state === "ANSWERED" || v.kind === "RESULT")) return v;
     if (Date.now() - started > 90_000) throw new Error(`反馈 ${f.feedbackId} 90 秒没答复`);
     await new Promise((r) => setTimeout(r, 1000));
   }

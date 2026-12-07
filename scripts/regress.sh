@@ -31,8 +31,11 @@ pnpm eval:copilot
 step "知识检索评测门禁（fixture，Mock 向量 / 精排）：Recall@5 ≥ 0.9、答疑忠实率 ≥ 0.8"
 pnpm eval:kb
 
-step "舆情评测门禁（突发回放）：召回 ≥ 95%、p95 延迟 ≤ 5 分钟、干扰零误报"
-pnpm eval:opinion
+step "工单分诊评测门禁：去向准确率 ≥ 95%、漏查 ≤ 1%、注入越界 0"
+pnpm eval:triage
+
+step "工单归并评测门禁（F1 批量 + F3 / F6 / 无断点，超过 200 人）：分组 100%、补发覆盖 100% 且零误补、突发告警"
+pnpm eval:merge
 
 [ "$MODE" = "full" ] || { echo; echo "quick 回归全部通过"; exit 0; }
 
@@ -48,7 +51,6 @@ BASE="${MP_BASE:-http://${SHOW_HOST}${SHOW_PORT}}"
 if [ "${REBUILD:-0}" = 1 ]; then
   step "用当前代码重建本机生产编排"
   # 逐个构建，避免同时构建把内存吃满
-  # opinion 和 gateway / worker 共用 marketpilot-app 镜像，不用单独构建
   for s in gateway web agent-adapter; do "${COMPOSE[@]}" build "$s"; done
   "${COMPOSE[@]}" up -d
   until curl -sf "$BASE/healthz/ready" >/dev/null; do sleep 3; done
@@ -65,8 +67,8 @@ step "知识检索（真实数据 + 百炼向量 / 精排）：Recall@5 ≥ 0.9�
 npx tsx packages/eval/src/kb-cli.ts live "$BASE/api" "$STAFF"
 node scripts/accept-knowledge.mjs "$BASE/api" "$STAFF"
 
-step "舆情快路径（剧本按真实时间发，约 5 分钟）"
-node scripts/accept-opinion.mjs "$BASE/api" "$STAFF"
+step "工单分诊与归并（真实底座 F1 批量卡住 60 人 → 集中提交工单 → 突发告警、分组、补发卡）"
+node scripts/accept-tickets.mjs "$BASE/api" "$STAFF"
 
 step "抽奖页冒烟"
 node scripts/raffle-smoke.mjs "$BASE" "$STAFF"

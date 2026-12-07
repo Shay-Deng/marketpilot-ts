@@ -69,9 +69,10 @@ export class BigMarketOps {
     return RaffleStats.parse(await this.client.request("GET", `/agent/v1/es/raffle-stats${qs(q)}`));
   }
 
-  // 注入要在真实底座上抽几十次奖，放宽超时
-  async inject(scenario: string, seed: number): Promise<InjectResult> {
-    return InjectResult.parse(await this.client.request("POST", "/agent/v1/inject", { scenario, seed }, 120_000));
+  // 注入要在真实底座上抽几十次奖，放宽超时；F1 批量（工单突发演示）要抽上百次，再放宽
+  async inject(scenario: string, seed: number, stuckUsers?: number): Promise<InjectResult> {
+    const body = stuckUsers ? { scenario, seed, stuckUsers } : { scenario, seed };
+    return InjectResult.parse(await this.client.request("POST", "/agent/v1/inject", body, stuckUsers && stuckUsers > 3 ? 300_000 : 120_000));
   }
 
   // 恢复注入改过的底座状态（Redis 库存、规则树连线）

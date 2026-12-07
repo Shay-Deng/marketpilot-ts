@@ -1,5 +1,5 @@
 import { compileCopilotGraph, runCopilot } from "@marketpilot/agents-copilot";
-import { runFaq } from "@marketpilot/agents-faq";
+import { runFaq } from "@marketpilot/rules-qa";
 import { compileRcaGraph, type RcaDeps, runRca } from "@marketpilot/agents-rca";
 import { type CopilotConfigPort, CopilotRunInput, type KnowledgePort, type MarketingCommandPort, type MarketingReadPort, type RunEventDraft } from "@marketpilot/contracts";
 import { type BreakerRegistry, createKnowledgeTool, createReadPortTools, type ModelGateway, ToolRegistry } from "@marketpilot/harness";

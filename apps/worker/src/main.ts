@@ -19,11 +19,11 @@ import { migrate } from "./db/migrate.js";
 import { RunRepo } from "./db/runs.js";
 import { type ExecutorDeps, executeRun } from "./executor.js";
 import { setupCheckpointer } from "./fenced-checkpointer.js";
-import { incidentTriggerLoop, releaseIncidentClaim } from "./incident-trigger.js";
 import { createKnowledge } from "./knowledge.js";
 import { createModelFactory, ModelLedger } from "./models.js";
-import { RunQueue } from "./queue.js";
+import { RUN_STREAM_HIGH, RunQueue } from "./queue.js";
 import { initTelemetry } from "./telemetry.js";
+import { singletonLoop, TicketService } from "./tickets.js";
 
 // worker 进程（plan.md M7 / M8）：从 Redis Stream 领 run → 持租约执行 → reaper 补投丢失的 run；
 // 收到 SIGTERM：readiness 置为未就绪 → 停止领新 run → 正在跑的 run 停在当前节点并让出租约 → 重新入队给别的 worker
@@ -95,6 +95,20 @@ const deps: ExecutorDeps = {
   },
 };
 
+// 工单分诊与归并（design.md §工作流③）
+const tickets = new TicketService({
+  pool,
+  redis,
+  runs,
+  queue,
+  ontology,
+  port: bigMarketPort,
+  // 分诊的隔离抽取和 RCA 用同一套模型配置（没配模型时是 Mock）
+  modelFor: (key) => models.modelFor(key, "rca"),
+  owner,
+  log: (m, e) => log(m, e),
+});
+
 let draining = false;
 const drain = new AbortController();
 
@@ -120,14 +134,13 @@ async function consumerLoop(i: number): Promise<void> {
         log("执行 run 失败", { runId: msg.runId, err: String(err) });
         return "RETRY" as const;
       });
-      await q.ack(msg.id);
-      // 舆情触发的 run 失败了：放掉抢占，下一次触发可以重建
-      if (outcome === "FAILED") {
-        const r = await runs.get(msg.runId).catch(() => undefined);
-        await releaseIncidentClaim(redis, msg.runId, r?.input.incidentKey).catch(() => undefined);
+      await q.ack(msg.id, msg.stream);
+      // 工单归并的代表 run 结束：结论挂到组上，组员进核对
+      if (outcome === "DONE" || outcome === "FAILED" || outcome === "CANCELLED") {
+        await tickets.onRunFinished(msg.runId).catch((err: unknown) => log("组结论回写失败", { runId: msg.runId, err: String(err) }));
       }
       if (outcome === "DRAINED" || outcome === "RETRY") {
-        await queue.enqueue(msg.runId, msg.traceparent);
+        await queue.enqueue(msg.runId, msg.traceparent, msg.stream === RUN_STREAM_HIGH ? "high" : "normal");
         await runs.markEnqueued(msg.runId);
       }
     }
@@ -157,12 +170,39 @@ const health = createServer((req, res) => {
 health.listen(Number(env["WORKER_HEALTH_PORT"] ?? 3001));
 
 const loops = Array.from({ length: concurrency }, (_, i) => runContext.run({ worker: owner }, () => consumerLoop(i)));
-// 舆情突发 → RCA 的触发事件（plan-phase2.md M15）：单独一条阻塞读连接
-const triggerConn = redis.duplicate();
-const triggerLoop =
-  env["OPINION_RCA_TRIGGER"] === "off"
-    ? Promise.resolve()
-    : incidentTriggerLoop({ redis, conn: triggerConn, runs, queue, pool, owner, log: (m, e) => log(m, e), stopped: () => draining }).catch((err: unknown) => log("舆情触发循环退出", { err: String(err) }));
+// 分诊循环每个 worker 都跑（SKIP LOCKED 领工单）；核对、突发两个循环全局只跑一份
+async function triageLoop(): Promise<void> {
+  while (!draining) {
+    const n = await tickets.triageBatch(10).catch((err: unknown) => {
+      log("分诊循环出错", { err: String(err) });
+      return 0;
+    });
+    if (n === 0) await new Promise((r) => setTimeout(r, 500));
+  }
+}
+const verifyPaced = Number(env["TICKET_VERIFY_PER_SECOND"] ?? 5);
+let lastSweep = 0;
+const ticketLoops = [
+  triageLoop(),
+  singletonLoop(
+    redis,
+    "ticket-verify",
+    owner,
+    1000,
+    async () => {
+      if (!tickets.engine) return;
+      await tickets.engine.verifierTick(verifyPaced);
+      if (Date.now() - lastSweep >= 10_000) {
+        lastSweep = Date.now();
+        await tickets.sweepFinishedRuns();
+        await tickets.engine.closeQuiet();
+      }
+    },
+    () => draining,
+    (m, e) => log(m, e),
+  ),
+  singletonLoop(redis, "ticket-burst", owner, 60_000, async () => void (await tickets.burst.tick(Date.now())), () => draining, (m, e) => log(m, e)),
+];
 log("worker 已启动", { owner, concurrency, model: models.name, realBase: adapter?.baseUrl ?? null, knowledge: knowledge?.mode ?? "off", rcaKnowledgeTool: Boolean(knowledge) && env["KB_RCA_TOOL"] !== "off" });
 
 async function shutdown(signal: string): Promise<void> {
@@ -173,8 +213,7 @@ async function shutdown(signal: string): Promise<void> {
   clearInterval(cleaner);
   if (kbRefresh) clearInterval(kbRefresh);
   drain.abort(new Error(signal));
-  await Promise.race([Promise.allSettled([...loops, triggerLoop]), new Promise((r) => setTimeout(r, 20_000))]);
-  triggerConn.disconnect();
+  await Promise.race([Promise.allSettled([...loops, ...ticketLoops]), new Promise((r) => setTimeout(r, 20_000))]);
   health.close();
   await telemetry.shutdown().catch(() => undefined);
   redis.disconnect();

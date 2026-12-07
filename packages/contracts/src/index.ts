@@ -1,4 +1,4 @@
-// @marketpilot/contracts：读端口 / 命令端口、命令信封、证据、RCA 报告、工具结果、run、SSE 事件、配置 Copilot、知识检索、舆情
+// @marketpilot/contracts：读端口 / 命令端口、命令信封、证据、RCA 报告、工具结果、run、SSE 事件、配置 Copilot、知识检索、工单分诊
 export * from "./common.js";
 export * from "./stage.js";
 export * from "./read-port.js";
@@ -10,4 +10,4 @@ export * from "./run.js";
 export * from "./events.js";
 export * from "./copilot.js";
 export * from "./knowledge.js";
-export * from "./opinion.js";
+export * from "./triage.js";

@@ -1,5 +1,5 @@
 import { CopilotMockModel } from "@marketpilot/agents-copilot";
-import { FaqMockModel } from "@marketpilot/agents-faq";
+import { FaqMockModel } from "@marketpilot/rules-qa";
 import { MockModel } from "@marketpilot/agents-rca";
 import { endpointsFromEnv, type ModelGateway, OpenAiCompatibleGateway } from "@marketpilot/harness";
 import type pg from "pg";

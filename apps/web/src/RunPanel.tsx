@@ -1,7 +1,7 @@
 import type { Evidence, RcaReport } from "@marketpilot/contracts";
 import { useEffect, useMemo, useState } from "react";
 import { ApprovalCard } from "./Approval";
-import { api, type CaseConfirmation, subscribeRun, type TicketView } from "./api";
+import { api, type CaseConfirmation, LABEL_NAMES, subscribeRun, type TicketView } from "./api";
 import { emptyRun, reduceRun, type RunView, type StepView } from "./run-state";
 
 // 一次排查的实时视图：左边是步骤和工具调用，右边是报告和证据
@@ -143,7 +143,7 @@ function TicketCard({ t }: { t: TicketView }) {
       <header className="card-head">
         <h3>{feedback ? "用户原话" : "工单原文"}</h3>
         <span className="muted">
-          {feedback ? "来自抽奖页的用户反馈" : "排查台提交的工单"} · {new Date(t.createdAt).toLocaleString()}
+          {feedback ? "来自抽奖页的用户反馈" : t.source === "sim" ? "仿真用户提交的工单" : "排查台提交的工单"} · {new Date(t.createdAt).toLocaleString()}
           {t.userId && (
             <>
               {" "}
@@ -164,6 +164,18 @@ function TicketCard({ t }: { t: TicketView }) {
           ? `针对 ${hms(t.drawAt)} 的那一次抽奖${t.drawAwardId ? `（页面显示抽中奖品 #${t.drawAwardId}）` : ""}：只看这一笔订单，结论只针对这一次`
           : `没有指明哪一次抽奖：排查${t.reportedAt ? ` ${hms(t.reportedAt)} 之前` : "提交前"} 24 小时内的整条链路`}
       </div>
+      {t.label && (
+        <div className="meta">
+          入口分诊：<b>{LABEL_NAMES[t.label]}</b>
+          {t.signals && <span className="muted"> · {t.signals.reason}</span>}
+          {t.groupKey && (
+            <>
+              {" "}
+              · 这次排查是分组 <code>{t.groupKey}</code> 的代表，结论由代码挂到组上，组员逐人核对
+            </>
+          )}
+        </div>
+      )}
       {t.userReply && (
         <div className="ticket-reply">
           <span className="muted">{t.userReply.state === "PROCESSING" ? "用户现在看到：" : "回给用户的答复："}</span>

@@ -12,16 +12,16 @@ import {
 import { CopilotPage } from "./Copilot";
 import { OpsPage } from "./Ops";
 import { KnowledgePage } from "./Knowledge";
-import { OpinionPage } from "./Opinion";
+import { TicketsPage } from "./Tickets";
 import { RunPanel } from "./RunPanel";
 
 // 演示页（plan.md M7）：选场景 → 注入 → 输入工单 → 实时看步骤、工具调用、证据 → 报告；另有评测结果页
 
-type Tab = "demo" | "opinion" | "copilot" | "kb" | "ops" | "eval" | "history";
+type Tab = "demo" | "tickets" | "copilot" | "kb" | "ops" | "eval" | "history";
 
 const TAB_LABEL: Record<Tab, string> = {
   demo: "排查演示",
-  opinion: "舆情",
+  tickets: "工单",
   copilot: "活动配置",
   kb: "知识库",
   ops: "运营统计",
@@ -32,7 +32,7 @@ const TAB_LABEL: Record<Tab, string> = {
 // 页头副标题：说明这一页给谁用、做什么
 const TAB_DESC: Record<Tab, string> = {
   demo: "注入故障 → 客服工单 → Agent 取证排查 → 引用证据的报告与补发审批",
-  opinion: "文本流三级分类、按分钟计数、突发告警；判定全由代码算，模型只看长尾",
+  tickets: "入口分诊 → 同类工单归并成 incident → 按底座记录分组、每组一个代表排查 → 逐人核对、按人补发；计数和突发全由代码算",
   copilot: "一句话描述需求，方案经校验、模拟、试执行，人工批准后写进底座",
   kb: "活动规则、代码摘要、历史案例：三路召回 + RRF 融合 + 精排",
   ops: "按活动、用户、时间窗口统计底座的抽奖结果（ES）",
@@ -42,7 +42,7 @@ const TAB_DESC: Record<Tab, string> = {
 
 // 侧栏分组
 const NAV_GROUPS: { label: string; tabs: Tab[] }[] = [
-  { label: "排查", tabs: ["demo", "opinion"] },
+  { label: "排查", tabs: ["demo", "tickets"] },
   { label: "运营", tabs: ["copilot", "kb", "ops"] },
   { label: "记录", tabs: ["history", "eval"] },
 ];
@@ -128,8 +128,8 @@ export function App() {
           <Demo />
         ) : tab === "copilot" ? (
           <CopilotPage />
-        ) : tab === "opinion" ? (
-          <OpinionPage />
+        ) : tab === "tickets" ? (
+          <TicketsPage />
         ) : tab === "kb" ? (
           <KnowledgePage />
         ) : tab === "ops" ? (

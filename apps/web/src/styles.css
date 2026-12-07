@@ -1264,7 +1264,7 @@ tr.clickable:hover td {
   color: var(--warn);
 }
 
-/* 知识库 / 舆情 */
+/* 知识库 / 工单 */
 .kb table {
   margin-top: 8px;
 }
@@ -1364,18 +1364,24 @@ tr.clickable:hover td {
 .confirm-case input {
   flex: 1;
 }
-.opinion h3 label {
+.tickets h3 label {
   font-weight: normal;
   font-size: 13px;
   margin-left: 8px;
 }
-.opinion input[type="checkbox"] {
+.tickets input[type="checkbox"] {
   margin: 0 4px 0 0;
   vertical-align: middle;
 }
-.opinion select {
+.tickets select {
   font-size: 12px;
   padding: 3px 24px 3px 8px;
+}
+.tickets tr.selected td {
+  background: var(--field);
+}
+.tickets .approval {
+  margin-top: 12px;
 }
 
 @media (max-width: 1180px) {

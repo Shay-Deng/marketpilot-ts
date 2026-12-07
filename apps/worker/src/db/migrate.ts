@@ -305,6 +305,120 @@ const MIGRATIONS: { id: number; name: string; sql: string }[] = [
       DELETE FROM opinion_text WHERE label = 'EXPLOIT_LEAK' OR sim_label = 'EXPLOIT_LEAK' OR reviewed_label = 'EXPLOIT_LEAK';
     `,
   },
+  {
+    // 舆情收敛为工单分诊与归并（design.md §工作流③、§核心表）：
+    //   删掉舆情的文本、向量样本库（opinion_sample；pgvector 和知识库不动）、突发事件；建工单、incident、组、补发卡
+    id: 9,
+    name: "ticket triage and incidents",
+    sql: `
+      DROP TABLE IF EXISTS opinion_incident_run;
+      DROP TABLE IF EXISTS opinion_incident;
+      DROP TABLE IF EXISTS opinion_sample;
+      DROP TABLE IF EXISTS opinion_text;
+
+      -- 工单：先落库，worker 的分诊循环领走处理（三路信号和合并结果都记下来）
+      CREATE TABLE IF NOT EXISTS ticket (
+        ticket_id     text PRIMARY KEY,
+        source        text NOT NULL,
+        user_id       text NOT NULL,
+        activity_id   text NOT NULL,
+        content       text NOT NULL,
+        category      text NOT NULL,
+        draw_at       timestamptz,
+        draw_award_id text,
+        reported_at   timestamptz NOT NULL,
+        created_by    text,
+        status        text NOT NULL DEFAULT 'NEW',
+        label         text,
+        signals       jsonb,
+        extract       jsonb,
+        run_id        text,
+        incident_key  text,
+        reply         text,
+        error         text,
+        claimed_by    text,
+        claimed_at    timestamptz,
+        triaged_at    timestamptz,
+        created_at    timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS ticket_todo_idx ON ticket (created_at) WHERE status IN ('NEW', 'TRIAGING');
+      CREATE INDEX IF NOT EXISTS ticket_created_idx ON ticket (created_at DESC);
+
+      -- incident：同一 (活动, 标签) 的同类工单；同一时刻每个 (活动, 标签) 最多一个进行中的
+      CREATE TABLE IF NOT EXISTS ticket_incident (
+        incident_key   text PRIMARY KEY,
+        activity_id    text NOT NULL,
+        label          text NOT NULL,
+        status         text NOT NULL,
+        opened_at      timestamptz NOT NULL,
+        last_ticket_at timestamptz NOT NULL,
+        closed_at      timestamptz,
+        burst          boolean NOT NULL DEFAULT false,
+        burst_at       timestamptz,
+        burst_reason   text
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS ticket_incident_open_idx ON ticket_incident (activity_id, label) WHERE status = 'OPEN';
+
+      -- incident 里的每个用户：分组键、核对状态、补发进度；也是后台核对队列（按 rank 取）
+      CREATE TABLE IF NOT EXISTS incident_member (
+        ticket_id     text PRIMARY KEY,
+        incident_key  text NOT NULL REFERENCES ticket_incident(incident_key) ON DELETE CASCADE,
+        user_id       text NOT NULL,
+        activity_id   text NOT NULL,
+        rank          int NOT NULL,
+        status        text NOT NULL,
+        group_key     text,
+        kind          text,
+        order_id      text,
+        award_id      text,
+        ticket_text   text NOT NULL,
+        claim         text NOT NULL,
+        reported_at   timestamptz NOT NULL,
+        draw_at       timestamptz,
+        draw_award_id text,
+        mismatches    int NOT NULL DEFAULT 0,
+        card_id       text,
+        result        text,
+        updated_at    timestamptz NOT NULL DEFAULT now(),
+        UNIQUE (incident_key, rank)
+      );
+      CREATE INDEX IF NOT EXISTS incident_member_due_idx ON incident_member (rank) WHERE status IN ('PENDING', 'VERIFY');
+      CREATE INDEX IF NOT EXISTS incident_member_group_idx ON incident_member (incident_key, group_key, status);
+
+      -- 组：分组键 = 阶段 + 不变量 + 错误码；每组一个代表的 RCA run 和代码归类的结论
+      CREATE TABLE IF NOT EXISTS incident_group (
+        incident_key  text NOT NULL REFERENCES ticket_incident(incident_key) ON DELETE CASCADE,
+        group_key     text NOT NULL,
+        kind          text NOT NULL,
+        stage         text,
+        invariant_id  text,
+        code          text,
+        rep_ticket_id text,
+        run_id        text,
+        attempts      int NOT NULL DEFAULT 0,
+        verdict       text,
+        expected_code text,
+        conclusion    text,
+        divergent     boolean NOT NULL DEFAULT false,
+        created_at    timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (incident_key, group_key)
+      );
+      CREATE INDEX IF NOT EXISTS incident_group_run_idx ON incident_group (run_id);
+
+      -- 按人补发的批量审批卡：每张最多 50 人，每个人的补发仍是独立的命令和幂等键
+      CREATE TABLE IF NOT EXISTS reissue_card (
+        card_id      text PRIMARY KEY,
+        incident_key text NOT NULL REFERENCES ticket_incident(incident_key) ON DELETE CASCADE,
+        group_key    text NOT NULL,
+        run_id       text,
+        status       text NOT NULL,
+        created_at   timestamptz NOT NULL DEFAULT now(),
+        decided_by   text,
+        decided_at   timestamptz
+      );
+      CREATE INDEX IF NOT EXISTS reissue_card_incident_idx ON reissue_card (incident_key, created_at);
+    `,
+  },
 ];
 
 export async function migrate(pool: pg.Pool): Promise<number[]> {

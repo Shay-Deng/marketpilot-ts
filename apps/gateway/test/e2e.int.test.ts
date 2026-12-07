@@ -196,7 +196,7 @@ describe("gateway 端到端", () => {
     });
     expect(fb.status).toBe(202);
     const v = (await fb.json()) as Record<string, unknown>;
-    expect(Object.keys(v).sort()).toEqual(["content", "createdAt", "feedbackId", "reply", "state"]);
+    expect(Object.keys(v).sort()).toEqual(["content", "createdAt", "feedbackId", "kind", "reply", "state"]);
     expect(v["state"]).toBe("PROCESSING");
     expect((await fetch(`${base}/raffle/feedback/${String(v["feedbackId"])}?userId=guest_e2e01`, { headers: { cookie: user.cookie } })).status).toBe(200);
     expect((await fetch(`${base}/raffle/feedback/${String(v["feedbackId"])}?userId=guest_other`, { headers: { cookie: user.cookie } })).status).toBe(404);
@@ -207,17 +207,15 @@ describe("gateway 端到端", () => {
       body: JSON.stringify({ userId: "guest_e2e01", content: `这次抽奖不对 ${randomUUID().slice(0, 6)}`, drawAgoSec: 30 }),
     });
     const id2 = String(((await fb2.json()) as Record<string, unknown>)["feedbackId"]);
-    const run2 = (await (await fetch(`${base}/runs/${id2}`, { headers: { cookie: staff.cookie } })).json()) as { input: { drawAt?: string } };
-    expect(Math.abs(Date.now() - 30_000 - Date.parse(run2.input.drawAt!))).toBeLessThan(5_000);
-    // 排查台的"用户原话"：员工看得到用户自己写的内容和针对的抽奖；普通用户 403
-    const t = (await (await fetch(`${base}/runs/${id2}/ticket`, { headers: { cookie: staff.cookie } })).json()) as Record<string, unknown>;
-    expect(t["source"]).toBe("feedback");
+    // 反馈先落成工单，由 worker 入口分诊；员工看得到用户原话、针对的抽奖和处理状态，普通用户 403
+    const t = (await (await fetch(`${base}/tickets/${id2}`, { headers: { cookie: staff.cookie } })).json()) as Record<string, unknown>;
+    expect(t["source"]).toBe("RAFFLE");
     expect(String(t["content"])).toMatch(/^这次抽奖不对/);
-    expect(t["drawAt"]).toBe(run2.input.drawAt);
+    expect(Math.abs(Date.now() - 30_000 - Date.parse(String(t["drawAt"])))).toBeLessThan(5_000);
     expect((t["userReply"] as { state: string }).state).toBe("PROCESSING");
-    expect((await fetch(`${base}/runs/${id2}/ticket`, { headers: { cookie: user.cookie } })).status).toBe(403);
-    // 同一个反馈的排查过程，普通用户看不到
-    expect((await fetch(`${base}/runs/${String(v["feedbackId"])}`, { headers: { cookie: user.cookie } })).status).toBe(403);
+    expect((await fetch(`${base}/tickets/${id2}`, { headers: { cookie: user.cookie } })).status).toBe(403);
+    // 工单列表、incident 只给员工
+    expect((await fetch(`${base}/incidents`, { headers: { cookie: user.cookie } })).status).toBe(403);
   });
 
   it("配了 cookie 域名：登录 cookie 带 Domain，子域名共用", async () => {
