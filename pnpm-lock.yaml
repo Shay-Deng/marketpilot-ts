@@ -380,6 +380,9 @@ importers:
       '@marketpilot/agents-rca':
         specifier: workspace:*
         version: link:../../packages/agents/rca
+      '@marketpilot/agents-risk':
+        specifier: workspace:*
+        version: link:../../packages/agents/risk
       '@marketpilot/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -509,6 +512,27 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/agents/risk:
+    dependencies:
+      '@langchain/core':
+        specifier: 1.5.1
+        version: 1.5.1(@opentelemetry/api@1.10.0)
+      '@langchain/langgraph':
+        specifier: 1.7.5
+        version: 1.7.5(@langchain/core@1.5.1(@opentelemetry/api@1.10.0))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
+      '@marketpilot/contracts':
+        specifier: workspace:*
+        version: link:../../contracts
+      '@marketpilot/harness':
+        specifier: workspace:*
+        version: link:../../harness
+      '@marketpilot/operators':
+        specifier: workspace:*
+        version: link:../../operators
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   packages/contracts:
     dependencies:
       zod:
@@ -535,6 +559,9 @@ importers:
       '@marketpilot/agents-rca':
         specifier: workspace:*
         version: link:../agents/rca
+      '@marketpilot/agents-risk':
+        specifier: workspace:*
+        version: link:../agents/risk
       '@marketpilot/contracts':
         specifier: workspace:*
         version: link:../contracts

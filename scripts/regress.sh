@@ -2,7 +2,7 @@
 # 第 2 阶段每个里程碑都要跑的回归（plan-phase2.md §2）：保证新东西没有把 RCA、抽奖页弄坏
 # 用法：
 #   scripts/regress.sh quick          只跑本地检查：lint、typecheck、单测、Java 测试、RCA 评测门禁
-#   scripts/regress.sh full           quick + 本机生产编排上的验收（租约接管、真实底座 F1–F7、风控中台 R1–R5、流水线、知识检索、抽奖页、Copilot）
+#   scripts/regress.sh full           quick + 本机生产编排上的验收（租约接管、真实底座 F1–F7、风控中台 R1–R5、流水线、知识检索、舆情、风控研判、抽奖页、Copilot）
 #   REBUILD=1 scripts/regress.sh full 先用当前代码重建本机生产编排，再验收
 # full 需要本机生产编排在跑（http://127-0-0-1.sslip.io:8080），环境文件默认 .env.prod-local（已被 git 忽略）
 set -euo pipefail
@@ -33,6 +33,9 @@ pnpm eval:kb
 
 step "舆情评测门禁（突发回放）：召回 ≥ 95%、p95 延迟 ≤ 5 分钟、干扰零误报"
 pnpm eval:opinion
+
+step "风控研判评测门禁（Mock 模型，R1–R5 × 7 seed + 对抗用例）：准确率 ≥ 85%、名单精确率 ≥ 95%、R2/R5 误伤 ≤ 1%"
+pnpm eval:risk
 
 [ "$MODE" = "full" ] || { echo; echo "quick 回归全部通过"; exit 0; }
 
@@ -67,11 +70,15 @@ step "实时指标流水线：抽一次 10 秒内进 Redis、回放对拍、杀�
 node scripts/accept-stream.mjs "$BASE" "$STAFF"
 
 step "知识检索（真实数据 + 百炼向量 / 精排）：Recall@5 ≥ 0.9、规则答疑引用条款且忠实"
-pnpm -s eval:kb live "$BASE/api" "$STAFF"
+# 直接用 tsx：pnpm 会回显整条命令行，员工码会出现在输出里
+npx tsx packages/eval/src/kb-cli.ts live "$BASE/api" "$STAFF"
 node scripts/accept-knowledge.mjs "$BASE/api" "$STAFF"
 
 step "舆情快路径（剧本按真实时间发，约 5 分钟）"
 node scripts/accept-opinion.mjs "$BASE/api" "$STAFF"
+
+step "风控研判（真实模型）：R1 研判 → 审批 → 黑名单生效 → F6 共存 → 撤销；R3 会签"
+node scripts/accept-risk.mjs "$BASE/api" "$STAFF"
 
 step "抽奖页冒烟"
 node scripts/raffle-smoke.mjs "$BASE" "$STAFF"

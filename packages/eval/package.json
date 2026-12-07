@@ -18,6 +18,7 @@
     "@marketpilot/agents-copilot": "workspace:*",
     "@marketpilot/agents-faq": "workspace:*",
     "@marketpilot/agents-rca": "workspace:*",
+    "@marketpilot/agents-risk": "workspace:*",
     "@marketpilot/contracts": "workspace:*",
     "@marketpilot/harness": "workspace:*",
     "@marketpilot/knowledge": "workspace:*",
