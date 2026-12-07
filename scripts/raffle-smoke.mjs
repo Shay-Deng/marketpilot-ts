@@ -1,11 +1,12 @@
 // 抽奖页冒烟测试（plan-phase2.md §2 回归）：登录 → 领体验积分 → 兑换 → 抽奖 → 刷新后记录还在 →
 // 对这次抽奖提反馈 → 等到"已答复"。用本机 Chrome 无头跑，不打印邀请码。
-// 用法：node scripts/raffle-smoke.mjs <主站地址> <邀请码>
+// 用法：node scripts/raffle-smoke.mjs <主站地址> <邀请码> [活动号]
 //   例：node scripts/raffle-smoke.mjs http://127-0-0-1.sslip.io:8080 "$CODE"
+//   给了活动号（例如 Copilot 新建的活动）：只验证能兑换、能抽奖，不提反馈
 /* global document */
 import { chromium } from "playwright-core";
 
-const [mainArg, code] = process.argv.slice(2);
+const [mainArg, code, activityArg] = process.argv.slice(2);
 if (!mainArg || !code) {
   console.error("用法：node scripts/raffle-smoke.mjs <主站地址> <邀请码>");
   process.exit(2);
@@ -30,13 +31,15 @@ const fail = (m) => { console.log(`❌ ${m}`); process.exitCode = 1; };
     await page.click("button[type=submit]");
     await page.waitForTimeout(1000);
 
-    await page.goto(raffle + "/");
+    await page.goto(raffle + "/" + (activityArg ? `?activity=${activityArg}` : ""));
     // 新用户自动领体验积分
     await page.waitForFunction(() => Number(document.querySelector("#credit").textContent) > 0, null, { timeout: 20000 });
     ok("新用户领到体验积分");
 
     // 兑换一次抽奖次数再抽
-    await page.click('#skus button[data-sku="9014"]');
+    // 种子活动兑换 sku 9014；其他活动点第一个兑换按钮
+    await page.waitForSelector("#skus button[data-sku]", { timeout: 20000 });
+    await page.click(activityArg ? "#skus button[data-sku]" : '#skus button[data-sku="9014"]');
     await page.waitForFunction(() => !document.querySelector("#luckyBtn").disabled, null, { timeout: 20000 });
     await page.click("#luckyBtn");
     await page.waitForFunction(() => document.querySelectorAll(".log div:not(.empty)").length >= 1, null, { timeout: 20000 });
@@ -44,6 +47,12 @@ const fail = (m) => { console.log(`❌ ${m}`); process.exitCode = 1; };
     const before = await page.$$eval(".log div:not(.empty)", (ds) => ds.map((d) => d.innerText));
     ok(`抽奖成功：${before[0].split(" · ")[1] ?? before[0]}`);
 
+    if (activityArg) {
+      const act = await page.$eval("#act", (e) => e.textContent);
+      if (act === activityArg) ok(`抽的是活动 ${act}`);
+      else fail(`页面上的活动是 ${act}`);
+      throw "done";
+    }
     await page.reload();
     await page.waitForTimeout(2500);
     const after = await page.$$eval(".log div:not(.empty)", (ds) => ds.map((d) => d.innerText));
@@ -56,7 +65,7 @@ const fail = (m) => { console.log(`❌ ${m}`); process.exitCode = 1; };
     await page.waitForFunction(() => document.querySelector("#fbList").innerText.includes("已答复"), null, { timeout: 120000 });
     ok("反馈收到答复");
   } catch (e) {
-    fail(String(e).split("\n")[0]);
+    if (e !== "done") fail(String(e).split("\n")[0]);
   }
   if (errors.length) fail(`页面报错：${errors.join(" | ")}`);
   else ok("页面没有报错");

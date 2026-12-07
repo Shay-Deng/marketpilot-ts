@@ -68,6 +68,13 @@ public final class ConfigRows {
         return out;
     }
 
+    // 单个时间值 → 墙上时间字符串（agent 自己的表，东八区）
+    public static String wallTime(Object v) {
+        if (v instanceof Timestamp t) return t.toLocalDateTime().format(DT);
+        if (v instanceof LocalDateTime t) return t.format(DT);
+        return v == null ? null : String.valueOf(v);
+    }
+
     // 内容哈希：去掉剩余库存列，键排序后 SHA-256（plan-phase2.md D3：当 expectedRevision 用）
     public static String hash(Map<String, Object> rows) {
         return sha256(canonical(strip(rows)));

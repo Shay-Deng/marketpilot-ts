@@ -151,8 +151,12 @@
   </div>
 </div>
 <script>
-// 活动 100301 是底座种子数据里的测试活动（策略 100006）
-const ACTIVITY_ID = 100301;
+// 活动 100301 是底座种子数据里的测试活动（策略 100006）；?activity=<活动号> 可以换成 Copilot 新建的活动
+const ACTIVITY_ID = (() => {
+  const v = Number(new URLSearchParams(location.search).get("activity"));
+  return Number.isInteger(v) && v > 0 ? v : 100301;
+})();
+document.getElementById("act").textContent = String(ACTIVITY_ID);
 const API = "/api/v1/raffle";
 const $ = (id) => document.getElementById(id);
 

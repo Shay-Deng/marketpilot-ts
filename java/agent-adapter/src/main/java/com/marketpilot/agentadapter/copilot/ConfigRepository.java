@@ -211,9 +211,25 @@ public class ConfigRepository {
         return r.isEmpty() ? null : r.get(0);
     }
 
+    // 字段名按 TS 契约（ManagedActivity）给驼峰，时间给 ISO 字符串
     public List<Map<String, Object>> managedList() {
-        return own.jdbc().queryForList(
+        List<Map<String, Object>> rows = own.jdbc().queryForList(
                 "select activity_id, strategy_id, state, config_hash, drift, checked_at, created_by, run_id, create_time from agent_strategy_config order by activity_id desc limit 50");
+        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("activityId", ((Number) r.get("activity_id")).longValue());
+            m.put("strategyId", ((Number) r.get("strategy_id")).longValue());
+            m.put("state", String.valueOf(r.get("state")));
+            m.put("configHash", String.valueOf(r.get("config_hash")));
+            m.put("drift", r.get("drift") == null ? null : String.valueOf(r.get("drift")));
+            m.put("checkedAt", r.get("checked_at") == null ? null : ConfigRows.wallTime(r.get("checked_at")));
+            m.put("createdBy", String.valueOf(r.get("created_by")));
+            m.put("runId", String.valueOf(r.get("run_id")));
+            m.put("createdAt", ConfigRows.wallTime(r.get("create_time")));
+            out.add(m);
+        }
+        return out;
     }
 
     // ---------- 装配后的查找表 ----------
