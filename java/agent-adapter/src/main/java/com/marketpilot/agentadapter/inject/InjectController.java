@@ -10,10 +10,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class InjectController {
     private final InjectService svc;
     private final WelcomeCreditService welcome;
+    private final com.marketpilot.agentadapter.risk.RiskScenarioService risk;
 
-    public InjectController(InjectService svc, WelcomeCreditService welcome) {
+    public InjectController(InjectService svc, WelcomeCreditService welcome, com.marketpilot.agentadapter.risk.RiskScenarioService risk) {
         this.svc = svc;
         this.welcome = welcome;
+        this.risk = risk;
     }
 
     // 抽奖页新用户的体验积分（每个用户只发一次）
@@ -24,7 +26,11 @@ public class InjectController {
 
     @PostMapping("/agent/v1/inject")
     public InjectService.Injected inject(@RequestBody JsonNode body) {
-        return svc.inject(body.path("scenario").asText(), body.path("seed").asLong(System.currentTimeMillis()));
+        String scenario = body.path("scenario").asText();
+        long seed = body.path("seed").asLong(System.currentTimeMillis());
+        // R1～R5 是风控研判的行为剧本（造账号、写中台画像、真实抽奖）；F1～F7 是链路故障
+        if (scenario.startsWith("R")) return risk.inject(scenario, seed);
+        return svc.inject(scenario, seed);
     }
 
     // 恢复注入改过的底座状态（Redis 库存、规则树连线）；下一次注入前也会自动恢复

@@ -120,6 +120,46 @@ public class InjectService {
         };
     }
 
+    // ---------- 给 R1–R5 行为剧本用（risk.RiskScenarioService）：和 F1–F7 共用一把锁、共用充值和抽奖 ----------
+
+    // 在注入器的锁里跑：先恢复上一次注入改过的底座状态、补满库存、装配一次
+    public synchronized <T> T exclusive(java.util.function.Supplier<T> body) {
+        if (!props.inject().enabled()) throw ApiException.denied("故障注入器没有打开（AGENT_INJECT_ENABLED=true 只用于测试环境）");
+        undo();
+        refillStock(strategyId());
+        call("GET", "/api/v1/raffle/activity/armory?activityId=" + ACTIVITY_ID, null);
+        return body.get();
+    }
+
+    // 给一批测试用户充抽奖次数并等到账
+    public void prepareUsers(List<String> users) {
+        for (String u : users) recharge(u);
+        for (String u : users) waitAccount(u);
+    }
+
+    public JsonNode drawAs(String userId) {
+        return draw(userId);
+    }
+
+    public String weightRule() {
+        return base.config().queryForObject("select rule_value from strategy_rule where strategy_id = ? and rule_model = 'rule_weight'", String.class, strategyId());
+    }
+
+    // 改权重档位配置（R4 配置漏洞）：记撤销记录、配置变更、运维事件，再重新装配让新档位的查找表生效
+    public String setWeightRule(String value) {
+        long sid = strategyId();
+        String original = weightRule();
+        undoRecord("RULE_WEIGHT", String.valueOf(sid), original);
+        writer(0).update("update strategy_rule set rule_value = ? where strategy_id = ? and rule_model = 'rule_weight'", value, sid);
+        LocalDateTime at = LocalDateTime.now(base.zone());
+        String summary = "策略 " + sid + " 权重档位 " + original + " → " + value;
+        own.jdbc().update("insert into agent_config_change (change_id, activity_id, change_time, summary) values (?, ?, ?, ?)",
+                "chg-" + UUID.randomUUID().toString().substring(0, 8), ACTIVITY_ID, at, summary + "（规则配置发布）");
+        ops("ev-" + UUID.randomUUID().toString().substring(0, 8), at, "CONFIG_CHANGE", "strategy_rule:" + sid + ":rule_weight", "发布策略规则配置：" + summary);
+        call("GET", "/api/v1/raffle/activity/armory?activityId=" + ACTIVITY_ID, null);
+        return summary;
+    }
+
     // 恢复注入改过的底座状态；返回恢复了几处
     public synchronized int reset() {
         if (!props.inject().enabled()) throw ApiException.denied("故障注入器没有打开（AGENT_INJECT_ENABLED=true 只用于测试环境）");
@@ -198,6 +238,15 @@ public class InjectService {
                     own.jdbc().update("insert into agent_config_change (change_id, activity_id, change_time, summary) values (?, ?, ?, ?)",
                             "chg-" + UUID.randomUUID().toString().substring(0, 8), ACTIVITY_ID, LocalDateTime.now(base.zone()), summary);
                     ops("ev-" + UUID.randomUUID().toString().substring(0, 8), LocalDateTime.now(base.zone()), "CONFIG_CHANGE", "rule_tree:" + target, "发布规则树配置：" + summary);
+                }
+                // R4 的恢复：权重档位改回原值并重新装配
+                case "RULE_WEIGHT" -> {
+                    writer(0).update("update strategy_rule set rule_value = ? where strategy_id = ? and rule_model = 'rule_weight'", original, Long.parseLong(target));
+                    String summary = "恢复：策略 " + target + " 权重档位改回 " + original;
+                    own.jdbc().update("insert into agent_config_change (change_id, activity_id, change_time, summary) values (?, ?, ?, ?)",
+                            "chg-" + UUID.randomUUID().toString().substring(0, 8), ACTIVITY_ID, LocalDateTime.now(base.zone()), summary);
+                    ops("ev-" + UUID.randomUUID().toString().substring(0, 8), LocalDateTime.now(base.zone()), "CONFIG_CHANGE", "strategy_rule:" + target + ":rule_weight", "发布策略规则配置：" + summary);
+                    call("GET", "/api/v1/raffle/activity/armory?activityId=" + ACTIVITY_ID, null);
                 }
                 default -> log.warn("未知的撤销记录 {}", r);
             }
