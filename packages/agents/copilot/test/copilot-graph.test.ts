@@ -158,6 +158,29 @@ describe("Copilot 图", () => {
     expect(model.calls.filter((c) => c === "copilot_generate")).toHaveLength(2);
   });
 
+  it("模型把兜底概率算错（其他之和不足 1）：代码补齐后一轮通过", async () => {
+    const port = new StubPort();
+    const inner = new CopilotMockModel();
+    // 包一层：把模型给的兜底概率改成 0.5，模拟真实模型算错加法
+    const model = {
+      call: async (req: Parameters<CopilotMockModel["call"]>[0]) => {
+        const r = await inner.call(req);
+        if (req.purpose === "copilot_generate") {
+          const d = r.args as unknown as StrategyDraft;
+          d.awards = d.awards.map((a) => (a.awardId === 101 ? { ...a, rate: 0.5 } : a));
+        }
+        return r;
+      },
+    } as unknown as CopilotMockModel;
+    const events: RunEventDraft[] = [];
+    const graph = compileCopilotGraph({ model, config: port, commands: port, evidence: new InMemoryEvidenceStore(), results: new InMemoryResultStore(), emit: (e) => void events.push(e) }, { checkpointer: new MemorySaver() });
+    const r = await runCopilot(graph, { runId: "rf", input: { request: FULL } });
+    expect(r.interrupt?.kind).toBe("APPROVAL");
+    expect(r.state.rounds).toBe(1);
+    expect(r.state.draft?.awards.find((a) => a.awardId === 101)?.rate).toBeCloseTo(0.91, 6);
+    expect(events.some((e) => e.type === "message.delta" && String((e.payload as { text: string }).text).includes("补齐"))).toBe(true);
+  });
+
   it("同一条报错连续两轮：收敛保护停下，交给人", async () => {
     const { graph, port } = setup({ stubborn: true });
     const r = await runCopilot(graph, { runId: "r5", input: { request: FULL } });

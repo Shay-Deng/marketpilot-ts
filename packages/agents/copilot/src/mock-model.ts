@@ -6,7 +6,7 @@ import type { ExtractArgs, ReviewArgs } from "./schemas.js";
 // 另有两种故意犯错的模式，验证校验循环和收敛保护
 
 export interface CopilotMockOptions {
-  // 第一版草案概率和不等于 1，第二版改对（验证"校验 → 修改"循环）
+  // 第一版草案非兜底奖品概率之和超过 1，第二版改对（验证"校验 → 修改"循环）
   badFirstDraft?: boolean;
   // 每一版都犯同一个错（验证收敛保护）
   stubborn?: boolean;
@@ -94,6 +94,9 @@ export class CopilotMockModel implements ModelGateway {
     // 兜底积分的上限：让"每次都拿到兜底"的最坏成本不超过预算的 60%
     const fbMax = Math.max(1, Math.min(100, Math.floor((s.budgetFen * 0.6) / (s.expectedParticipants * s.maxDrawsPerUser))));
     const rates = [0.05, 0.03, 0.01].slice(0, prizes.length);
+    // 故意犯错：第一档奖品概率给成 0.97，非兜底奖品之和超过 1（代码补不了兜底，只能报 RATE_SUM 让模型改）
+    const wrong = this.o.stubborn || (this.o.badFirstDraft && v.round === 1);
+    if (wrong && rates.length) rates[0] = 0.97;
     const lock = s.maxDrawsPerUser >= 3;
     const awards: StrategyDraft["awards"] = prizes.map((p, i) => {
       const cost = MOCK_COST[p.awardId]!;
@@ -107,9 +110,7 @@ export class CopilotMockModel implements ModelGateway {
         highValue: i === prizes.length - 1,
       };
     });
-    let fbRate = Number((1 - rates.reduce((a, b) => a + b, 0)).toFixed(4));
-    // 故意犯错：概率和差 0.01
-    if (this.o.stubborn || (this.o.badFirstDraft && v.round === 1)) fbRate = Number((fbRate - 0.01).toFixed(4));
+    const fbRate = wrong ? 0.1 : Number((1 - rates.reduce((a, b) => a + b, 0)).toFixed(4));
     const luck = { key: "RULE_LUCK_AWARD" as const, fallback: { awardId: fallback.awardId, creditMin: 1, creditMax: fbMax } };
     return {
       name: s.name,

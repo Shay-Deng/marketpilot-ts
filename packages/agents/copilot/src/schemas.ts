@@ -31,16 +31,16 @@ export const ExtractArgs = z.object({
 });
 export type ExtractArgs = z.infer<typeof ExtractArgs>;
 
-// 真实模型常把没提到的字段直接省略：补成 null / 空数组（无损整理）
+// 真实模型常把没提到的字段直接省略，或者数组给 null：补成 null / 空数组（无损整理）
 function fillNulls(raw: unknown): unknown {
   if (!raw || typeof raw !== "object") return raw;
   const r = { ...(raw as Record<string, unknown>) };
   for (const k of ["activityId", "awardId", "add", "newEndAt"]) if (r[k] === undefined) r[k] = null;
-  if (r["questions"] === undefined) r["questions"] = [];
+  if (r["questions"] == null) r["questions"] = [];
   const s = { ...((r["spec"] as Record<string, unknown> | undefined) ?? {}) };
   for (const k of ["name", "budgetFen", "beginAt", "endAt", "expectedParticipants", "maxDrawsPerUser", "avgDrawsPerUser", "targetWinRate"]) if (s[k] === undefined) s[k] = null;
-  if (s["prizes"] === undefined) s["prizes"] = [];
-  if (s["audienceNotes"] === undefined) s["audienceNotes"] = [];
+  if (s["prizes"] == null) s["prizes"] = [];
+  if (s["audienceNotes"] == null) s["audienceNotes"] = [];
   r["spec"] = s;
   return r;
 }
