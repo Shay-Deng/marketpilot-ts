@@ -255,7 +255,8 @@ function ManualQueue({ rows, busy, act, onOpenRun }: { rows: TicketRow[]; busy: 
             <tbody>
               {rows.map((t) => {
                 const text = drafts[t.ticketId] ?? "";
-                const resultTicket = Boolean(t.member);
+                // 系统报错只转值班、不起排查
+                const resultTicket = Boolean(t.member) && t.label === "RESULT_WRONG";
                 return (
                   <tr key={t.ticketId}>
                     <td>{fmt(t.createdAt)}</td>

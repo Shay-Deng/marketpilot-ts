@@ -83,8 +83,8 @@ export function registerTickets(
   async function ticketView(t: TicketRow) {
     const r = await ticketReply(t, { runs: d.runs, store });
     const m = t.incidentKey ? await store.getMember(t.ticketId) : null;
-    // 答复它的那次排查：规则答疑 / 单独排查是自己的 run；组员是所在组代表的 run（无断点的组没有代表）
-    const g = m?.groupKey && m.kind !== "NONE" ? await store.getGroup(m.incidentKey, m.groupKey) : null;
+    // 答复它的那次排查：规则答疑 / 单独排查是自己的 run；组员是所在组代表的 run（无断点的组不选代表，没有 run）
+    const g = m?.groupKey ? await store.getGroup(m.incidentKey, m.groupKey) : null;
     const answerRunId = t.runId ?? m?.runId ?? g?.runId ?? null;
     return {
       ticketId: t.ticketId,
@@ -154,6 +154,10 @@ export function registerTickets(
 
   app.post<{ Params: { id: string } }>("/tickets/:id/rca", async (req, reply) => {
     if (await d.rateLimited(req, reply, "runs")) return reply;
+    // 系统报错只转值班、不起排查（design §分诊）：只有结果不对的工单能单独排查
+    const t0 = await d.tickets.get(req.params.id);
+    if (!t0) return d.fail(reply, 404, "没有这张工单");
+    if (t0.label !== "RESULT_WRONG") return d.fail(reply, 409, "只有「结果不对」的工单能发起单独排查");
     const soloAt = new Date().toISOString();
     // 条件更新：只有转人工的组员能发起，重复点只起一次
     const r = await d.pool.query("UPDATE incident_member SET status = 'SOLO', solo_at = $2, run_id = NULL, result = '人工发起单独排查', updated_at = $2 WHERE ticket_id = $1 AND status = 'MANUAL' RETURNING *", [
