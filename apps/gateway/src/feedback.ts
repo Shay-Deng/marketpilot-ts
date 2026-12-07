@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { RcaReport } from "@marketpilot/contracts";
+import { FaqReport, type OpinionTextIn, type RcaReport } from "@marketpilot/contracts";
 import {
   injectTraceparent,
   type ModelLedger,
@@ -32,6 +32,8 @@ const FeedbackBody = z.object({
     .string()
     .regex(/^\d{1,19}$/)
     .optional(),
+  // 反馈类型：用户在页面上选；不选（AUTO）时由代码按内容分（plan-phase2.md M14）
+  category: z.enum(["AUTO", "RESULT", "RULES"]).default("AUTO"),
 });
 
 const FeedbackQuery = z.object({
@@ -44,8 +46,40 @@ export interface FeedbackView {
   feedbackId: string;
   createdAt: string;
   content: string;
+  // RESULT：抽奖结果不对，交给 RCA 排查；RULES：规则看不懂，按活动规则条款答疑
+  kind: "RESULT" | "RULES";
   state: FeedbackState;
   reply: string;
+  // 规则答疑引用的条款（第几条、标题），页面上跟在答复后面
+  citations?: { title: string }[];
+}
+
+// 反馈分类（plan-phase2.md M14 "反馈被分成规则看不懂时走知识检索"）：由代码按关键词分，不调模型
+//   从某一次抽奖记录点进来的，一律当"结果不对"（针对的是那一次的结果）
+//   说到没到账、少了、扣了这类结果问题的，当"结果不对"；问规则、概率、解锁、门槛的，当"规则看不懂"
+const RESULT_HINT = /没到账|没收到|没发|没给|少了|少发|不对|错了|扣了|多扣|丢了|异常|bug|故障|投诉/i;
+const RULES_HINT = /规则|看不懂|什么意思|怎么算|怎么抽|怎么玩|概率|几率|解锁|保底|兜底|门槛|几次|多少次|怎么参加|兑换|活动时间|什么时候|截止|奖品有哪些|有什么奖/;
+
+export function classifyFeedback(content: string, hasDraw: boolean): "RESULT" | "RULES" {
+  if (hasDraw) return "RESULT";
+  if (RESULT_HINT.test(content)) return "RESULT";
+  return RULES_HINT.test(content) ? "RULES" : "RESULT";
+}
+
+// 条款标题"活动 100301 规则 第3条 奖品与概率" → "第3条 奖品与概率"
+function clauseTitle(t: string): string {
+  return t.replace(/^活动 \S+ 规则 /, "");
+}
+
+// 规则答疑的答复：模型答复过了引用校验才用，否则是条款原文；都没有就转人工
+export function faqReply(run: Pick<RunRow, "status" | "report">): { state: FeedbackState; reply: string; citations?: { title: string }[] } {
+  if (!["DONE", "FAILED", "CANCELLED"].includes(run.status))
+    return { state: "PROCESSING", reply: "已收到你的问题，正在查这场活动的规则，一般几秒内给你答复。" };
+  const parsed = FaqReport.safeParse(run.report);
+  if (run.status !== "DONE" || !parsed.success || parsed.data.mode === "NO_MATCH")
+    return { state: "ANSWERED", reply: "这个问题在活动规则里没有找到明确的说明，已经转给人工客服，核实后会尽快回复你。" };
+  const r = parsed.data;
+  return { state: "ANSWERED", reply: r.answer, citations: r.citations.map((c) => ({ title: clauseTitle(c.title) })) };
 }
 
 // 给用户的答复模板（预期结果码 → 答复）。报告里的 explanation 是给客服 / 运营的内部口径，不能原样发给用户：
@@ -115,6 +149,8 @@ export function registerFeedback(
       reply: FastifyReply,
       bucket: string,
     ) => Promise<boolean>;
+    // 舆情文本流（plan-phase2.md M15：抽奖页的真实反馈也进这条流）；没配时不进
+    textStream?: ((t: OpinionTextIn) => Promise<void>) | null;
   },
 ): void {
   // 员工批准的补发是否已经执行成功（命令网关回读到账）
@@ -128,12 +164,14 @@ export function registerFeedback(
 
   function view(run: RunRow, reissuedMsg: string | null): FeedbackView {
     const text = run.input.ticketText;
+    const faq = run.agent === "faq";
     return {
       feedbackId: run.runId,
       createdAt: run.createdAt,
       // 工单原文是"用户 X 在活动 Y 反馈：<内容>"，给用户看时只回显他自己写的内容
       content: text.slice(text.indexOf("反馈：") + 3),
-      ...userReply(run, reissuedMsg),
+      kind: faq ? "RULES" : "RESULT",
+      ...(faq ? faqReply(run) : userReply(run, reissuedMsg)),
     };
   }
 
@@ -143,16 +181,18 @@ export function registerFeedback(
     if (await d.ledger.exhausted())
       return d.fail(reply, 429, "今天的反馈处理额度用完了，请明天再试");
     if (await d.rateLimited(req, reply, "feedback")) return reply;
-    const { userId, activityId, content, drawAgoSec, drawAwardId } = body.data;
+    const { userId, activityId, content, drawAgoSec, drawAwardId, category } = body.data;
+    const kind = category === "AUTO" ? classifyFeedback(content, drawAgoSec !== undefined) : category;
     // 同一个用户一分钟内重复提交同样的内容只算一张工单
-    const key = `feedback-${createHash("sha256")
+    const key = `${kind === "RULES" ? "faq" : "feedback"}-${createHash("sha256")
       .update(`${userId}|${content}|${Math.floor(Date.now() / 60_000)}`)
       .digest("hex")
       .slice(0, 32)}`;
     const traceparent = injectTraceparent();
     const { run, deduplicated } = await d.runs.create(
       {
-        agent: "rca",
+        // 规则看不懂 → 按条款答疑；其余 → RCA 排查
+        agent: kind === "RULES" ? "faq" : "rca",
         idempotencyKey: key,
         input: {
           ticketText: `用户 ${userId} 在活动 ${activityId} 反馈：${content}`,
@@ -175,6 +215,10 @@ export function registerFeedback(
     if (!deduplicated) {
       await d.queue.enqueue(run.runId, traceparent);
       await d.runs.markEnqueued(run.runId);
+      // 进舆情文本流：只计数和检测突发，不影响这张工单的处理；进不去只记日志
+      d.textStream?.({ textId: run.runId, source: "FEEDBACK", activityId, userId, text: content, at: new Date().toISOString(), hasDraw: drawAgoSec !== undefined }).catch((err: unknown) =>
+        req.log.warn({ err: String(err) }, "反馈进舆情文本流失败"),
+      );
     }
     return reply.code(202).send(view(run, null));
   });
@@ -216,7 +260,8 @@ export function registerFeedback(
       drawAt: run.input.drawAt ?? null,
       drawAwardId: run.input.drawAwardId ?? null,
       reportedAt: run.input.reportedAt ?? null,
-      userReply: fb ? { state: fb.state, reply: fb.reply } : null,
+      kind: fb?.kind ?? (run.agent === "faq" ? "RULES" : "RESULT"),
+      userReply: fb ? { state: fb.state, reply: fb.reply, ...(fb.citations ? { citations: fb.citations } : {}) } : null,
     };
   });
 }

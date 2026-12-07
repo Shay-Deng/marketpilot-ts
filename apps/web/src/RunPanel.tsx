@@ -1,7 +1,7 @@
 import type { Evidence, RcaReport } from "@marketpilot/contracts";
 import { useEffect, useMemo, useState } from "react";
 import { ApprovalCard } from "./Approval";
-import { api, subscribeRun, type TicketView } from "./api";
+import { api, type CaseConfirmation, subscribeRun, type TicketView } from "./api";
 import { emptyRun, reduceRun, type RunView, type StepView } from "./run-state";
 
 // 一次排查的实时视图：左边是步骤和工具调用，右边是报告和证据
@@ -168,6 +168,7 @@ function TicketCard({ t }: { t: TicketView }) {
         <div className="ticket-reply">
           <span className="muted">{t.userReply.state === "PROCESSING" ? "用户现在看到：" : "回给用户的答复："}</span>
           {t.userReply.reply}
+          {t.userReply.citations?.length ? <div className="muted">依据：活动规则 {t.userReply.citations.map((c) => c.title).join("；")}</div> : null}
         </div>
       )}
     </section>
@@ -275,6 +276,54 @@ function Report({ report, byId, onOpen, runId, realBase }: { report: RcaReport; 
           </ul>
         </>
       )}
+      {realBase && <ConfirmCase runId={runId} />}
+    </div>
+  );
+}
+
+// 员工确认结案：确认过的报告进知识库，之后的排查能检索到（plan-phase2.md M14）
+function ConfirmCase({ runId }: { runId: string }) {
+  const [state, setState] = useState<CaseConfirmation | null>(null);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    void api
+      .confirmation(runId)
+      .then(setState)
+      .catch(() => setState({ confirmed: false }));
+  }, [runId]);
+  if (!state) return null;
+  if (state.confirmed)
+    return (
+      <p className="muted confirm-case">
+        已确认结案并收进知识库{state.chunkId ? `（段落 ${state.chunkId}）` : ""}
+        {state.note ? `：${state.note}` : ""}
+      </p>
+    );
+  return (
+    <div className="confirm-case">
+      <h4>确认结案</h4>
+      <p className="muted">核对过结论无误后确认，这份报告会作为历史结案收进知识库，之后的排查可以检索到。</p>
+      <div className="row">
+        <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="备注（可选）：例如处置经过" />
+        <button
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            setErr("");
+            void api
+              .confirmCase(runId, "staff", note)
+              .then(() => api.confirmation(runId))
+              .then(setState)
+              .catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)))
+              .finally(() => setBusy(false));
+          }}
+        >
+          确认结案
+        </button>
+      </div>
+      {err && <p className="err">{err}</p>}
     </div>
   );
 }

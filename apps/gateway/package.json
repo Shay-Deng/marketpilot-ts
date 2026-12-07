@@ -16,9 +16,13 @@
   },
   "dependencies": {
     "@marketpilot/adapter-big-market": "workspace:*",
+    "@marketpilot/adapter-fake": "workspace:*",
     "@marketpilot/contracts": "workspace:*",
     "@marketpilot/eval": "workspace:*",
     "@marketpilot/harness": "workspace:*",
+    "@marketpilot/knowledge": "workspace:*",
+    "@marketpilot/operators": "workspace:*",
+    "@marketpilot/opinion": "workspace:*",
     "@marketpilot/simulator": "workspace:*",
     "@marketpilot/worker": "workspace:*",
     "fastify": "^5.12.8",
@@ -27,9 +31,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@marketpilot/adapter-fake": "workspace:*",
     "@marketpilot/agents-rca": "workspace:*",
-    "@marketpilot/operators": "workspace:*",
     "@opentelemetry/sdk-trace": "^3.1.1",
     "@types/pg": "^8.23.1"
   }

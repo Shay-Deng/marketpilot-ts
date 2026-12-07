@@ -12,16 +12,20 @@ import {
 import { CopilotPage } from "./Copilot";
 import { OpsPage } from "./Ops";
 import { RiskPage } from "./Risk";
+import { KnowledgePage } from "./Knowledge";
+import { OpinionPage } from "./Opinion";
 import { RunPanel } from "./RunPanel";
 
 // 演示页（plan.md M7）：选场景 → 注入 → 输入工单 → 实时看步骤、工具调用、证据 → 报告；另有评测结果页
 
-type Tab = "demo" | "risk" | "copilot" | "ops" | "eval" | "history";
+type Tab = "demo" | "risk" | "opinion" | "copilot" | "kb" | "ops" | "eval" | "history";
 
 const TAB_LABEL: Record<Tab, string> = {
   demo: "排查演示",
   risk: "风控研判",
+  opinion: "舆情",
   copilot: "活动配置",
+  kb: "知识库",
   ops: "运营统计",
   history: "历史",
   eval: "评测结果",
@@ -53,7 +57,7 @@ export function App() {
           <span className="muted">抽奖链路根因排查 Agent</span>
         </div>
         <nav>
-          {(["demo", "risk", "copilot", "ops", "history", "eval"] as Tab[]).map((t) => (
+          {(["demo", "risk", "opinion", "copilot", "kb", "ops", "history", "eval"] as Tab[]).map((t) => (
             <button
               key={t}
               className={tab === t ? "active" : ""}
@@ -94,6 +98,10 @@ export function App() {
           <RiskPage />
         ) : tab === "copilot" ? (
           <CopilotPage />
+        ) : tab === "opinion" ? (
+          <OpinionPage />
+        ) : tab === "kb" ? (
+          <KnowledgePage />
         ) : tab === "ops" ? (
           <OpsPage />
         ) : tab === "eval" ? (

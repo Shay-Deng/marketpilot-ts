@@ -579,3 +579,24 @@ tr.clickable:hover {
 .risk td.actions .link { margin-right: 6px; }
 .risk .profile { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line, #e5e7eb); border-radius: 8px; }
 .risk .profile h4 { margin: 0 0 6px; font-size: 14px; }
+
+/* 知识库（plan-phase2.md M14） */
+.kb table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+.kb th, .kb td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line, #e5e7eb); }
+.kb .kb-form { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.kb .kb-form .grow { flex: 1 1 280px; }
+.kb .kb-examples { margin: 6px 0; display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; }
+.kb .kb-hits { padding-left: 20px; }
+.kb .kb-hits li { margin: 8px 0; }
+.kb .kb-hit-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; cursor: pointer; }
+.kb .badge { font-size: 11px; padding: 1px 6px; border-radius: 8px; background: #eef2ff; color: #3730a3; }
+.kb .kb-content { white-space: pre-wrap; font-size: 12px; background: #f8fafc; padding: 6px 8px; border-radius: 6px; max-height: 3.6em; overflow: hidden; margin: 4px 0 0; }
+.kb .kb-content.open { max-height: none; }
+.confirm-case { margin-top: 12px; padding-top: 8px; border-top: 1px dashed var(--line, #e5e7eb); }
+.confirm-case .row { display: flex; gap: 6px; }
+.confirm-case input { flex: 1; }
+/* 舆情页 */
+.opinion h3 label { font-weight: normal; font-size: 13px; margin-left: 8px; }
+.opinion input[type="checkbox"] { width: auto; margin: 0 4px 0 0; vertical-align: middle; }
+.opinion td { vertical-align: top; }
+.opinion select { font-size: 12px; padding: 2px; }

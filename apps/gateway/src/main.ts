@@ -3,10 +3,14 @@ import { statfs } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AgentAdapterClient, BigMarketOps } from "@marketpilot/adapter-big-market";
+import { loadOntologyYaml } from "@marketpilot/adapter-fake";
+import { loadOntology } from "@marketpilot/operators";
+import { kbModelsFromEnv } from "@marketpilot/knowledge";
+import { PgSampleStore } from "@marketpilot/opinion";
 import { endpointsFromEnv } from "@marketpilot/harness";
 import { mockModelFor, runSuite, summarize } from "@marketpilot/eval";
 import { PgFakeStore } from "@marketpilot/simulator";
-import { createModelFactory, initTelemetry, migrate, ModelLedger, RUN_GROUP, RUN_STREAM, RunQueue } from "@marketpilot/worker";
+import { createKnowledge, createModelFactory, initTelemetry, migrate, ModelLedger, RUN_GROUP, RUN_STREAM, RunQueue } from "@marketpilot/worker";
 import { Redis } from "ioredis";
 import pg from "pg";
 import { buildApp } from "./app.js";
@@ -83,8 +87,24 @@ if (modelEps) {
 }
 const deepProbe = createDeepProbe(deepChecks);
 
+// 知识库（plan-phase2.md M14）：gateway 只查和收确认的结案；全量入库由 worker 做（这里的 /kb/reindex 也能手动触发）
+const knowledge =
+  env["KB_ENABLED"] === "false"
+    ? null
+    : createKnowledge(pool, env, {
+        fetchJson: adapter ? (p) => adapter.request("GET", p, undefined, 30_000) : null,
+        ontology: loadOntology(loadOntologyYaml()),
+        log: (msg, extra) => app.log.info(extra ?? {}, msg),
+      });
+
+// 舆情（plan-phase2.md M15）：人工复核的文本进第 2 级样本库，要和舆情进程用同一个向量模型
+const opinionEmbedder = kbModelsFromEnv(env).embedder;
+
 const app = buildApp({
   pool,
+  knowledge,
+  opinionSamples: { store: new PgSampleStore(pool), embedder: opinionEmbedder },
+  opinionStream: env["OPINION_ENABLED"] !== "false",
   redis,
   hub,
   ledger,

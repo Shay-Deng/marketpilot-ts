@@ -146,7 +146,45 @@ export interface TicketView {
   drawAt: string | null;
   drawAwardId?: string | null;
   reportedAt: string | null;
-  userReply: { state: "PROCESSING" | "ANSWERED"; reply: string } | null;
+  kind?: "RESULT" | "RULES";
+  userReply: { state: "PROCESSING" | "ANSWERED"; reply: string; citations?: { title: string }[] } | null;
+}
+
+// 知识库（plan-phase2.md M14）
+export interface KbStatus {
+  enabled: boolean;
+  mode?: "real" | "mock";
+  embedModel?: string | null;
+  sources?: Record<string, { chunks: number; docs: number; updatedAt: string | null }>;
+  retiredChunks?: number;
+}
+
+export interface KbHit {
+  chunkId: string;
+  source: string;
+  anchor: string;
+  title: string;
+  content: string;
+  version: string;
+  validFrom: string;
+  ranks: { exact: number | null; keyword: number | null; vector: number | null };
+  score: number;
+}
+
+export interface KbResult {
+  dataAsOf: string;
+  rewritten: string;
+  entities: string[];
+  hits: KbHit[];
+  degraded: string[];
+}
+
+export interface CaseConfirmation {
+  confirmed: boolean;
+  confirmedBy?: string;
+  note?: string | null;
+  chunkId?: string | null;
+  at?: string;
 }
 
 export interface EvalLatest {
@@ -279,6 +317,65 @@ export interface RiskProfile {
 
 const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
 
+// ---- 舆情快路径（plan-phase2.md M15）----
+export interface OpinionScenario {
+  id: string;
+  name: string;
+  label: string | null;
+  minutes: number;
+  perMinute: number;
+}
+export interface OpinionRunning {
+  runTag: string;
+  scenario: string;
+  name: string;
+  activityId: string;
+  texts: number;
+  startedAt: string;
+  endsAt: string;
+}
+export interface OpinionStatus {
+  lastHour: { total: number; levels: Record<string, number>; twoLevelShare: number | null };
+  pendingReview: number;
+  openIncidents: number;
+  samples: Record<string, number>;
+  stream: { length: number; pending: number; lag: number | null };
+  scenario: OpinionRunning | null;
+  labels: Record<string, string>;
+  scenarios: OpinionScenario[];
+}
+export interface OpinionText {
+  textId: string;
+  source: string;
+  activityId: string;
+  userId: string;
+  text: string;
+  at: string;
+  label: string | null;
+  level: string;
+  confidence: number;
+  detail: string;
+  suspicious: boolean;
+  simLabel: string | null;
+  reviewedLabel: string | null;
+}
+export interface OpinionIncident {
+  incidentKey: string;
+  activityId: string;
+  label: string;
+  status: "OPEN" | "CLOSED";
+  startedAt: string;
+  alertedAt: string;
+  lastBurstAt: string;
+  closedAt: string | null;
+  affected: number;
+  peakAffected: number;
+  rate: number | null;
+  baseline: number | null;
+  mode: "RATE" | "ABSOLUTE";
+  rcaRuns: { runId: string; reason: "OPEN" | "DOUBLED"; status: string; verdict: string | null }[];
+}
+
 export const api = {
   me: () => req<Me>("/auth/me"),
   login: (code: string) => req<{ ok: true; role?: string }>("/auth/login", { method: "POST", body: JSON.stringify({ code }) }),
@@ -315,6 +412,16 @@ export const api = {
   copilotReject: (id: string, approver: string, reason: string) => req<unknown>(`/copilot/runs/${id}/reject`, post({ approver, ...(reason.trim() ? { reason: reason.trim() } : {}) })),
   copilotRevise: (id: string, approver: string, feedback: string) => req<unknown>(`/copilot/runs/${id}/revise`, post({ approver, feedback })),
   copilotActivities: () => req<ManagedActivityRow[]>("/copilot/activities"),
+  kbStatus: () => req<KbStatus>("/kb/status"),
+  opinionStatus: () => req<OpinionStatus>("/opinion/status"),
+  opinionTexts: (q: Record<string, string>) => req<OpinionText[]>(`/opinion/texts?${new URLSearchParams(q).toString()}`),
+  opinionIncidents: () => req<OpinionIncident[]>("/opinion/incidents"),
+  opinionReview: (textId: string, label: string) => req<OpinionText & { sampleAdded: boolean }>(`/opinion/texts/${encodeURIComponent(textId)}/review`, post({ label })),
+  opinionInject: (scenario: string, activityId: string) => req<OpinionRunning>("/opinion/inject", post({ scenario, activityId })),
+  kbSearch: (q: Record<string, string>) => req<KbResult>(`/kb/search?${new URLSearchParams(q).toString()}`),
+  kbReindex: () => req<Record<string, unknown>>("/kb/reindex", post({})),
+  confirmation: (runId: string) => req<CaseConfirmation>(`/runs/${runId}/confirm`),
+  confirmCase: (runId: string, confirmedBy: string, note: string) => req<CaseConfirmation>(`/runs/${runId}/confirm`, post({ confirmedBy, ...(note.trim() ? { note: note.trim() } : {}) })),
   riskStatus: () => req<RiskStatus>("/risk/status"),
   riskInject: (scenario: string) => req<RiskInjected>("/risk/inject", post({ scenario })),
   riskChanges: (sinceSeq: number, limit = 200) => req<RiskChangePage>(`/risk/changes?sinceSeq=${sinceSeq}&limit=${limit}`),

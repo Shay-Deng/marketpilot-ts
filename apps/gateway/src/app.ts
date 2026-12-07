@@ -11,6 +11,7 @@ import {
 import {
   contextFromTraceparent,
   injectTraceparent,
+  type KnowledgeRuntime,
   type ModelLedger,
   PgEvidenceStore,
   RunQueue,
@@ -37,6 +38,10 @@ import { registerFeedback } from "./feedback.js";
 import { registerCopilot } from "./copilot.js";
 import { type RealBaseDeps, registerRealBase } from "./real-base.js";
 import { registerRiskPlatform } from "./risk-platform.js";
+import { registerKnowledge } from "./knowledge.js";
+import { pushText, registerOpinion } from "./opinion.js";
+import type { Embedder } from "@marketpilot/knowledge";
+import type { SampleStore } from "@marketpilot/opinion";
 
 // gateway（design.md §接入层、§SSE 事件类型；plan.md M7 / M8）
 // 提交和订阅分开：POST /runs 立即返回 runId；GET /runs/:id/events 订阅 SSE，支持 Last-Event-ID 续传
@@ -74,11 +79,18 @@ export interface GatewayDeps {
   copilotEnabled?: boolean;
   // 深度健康检查（底座、模型密钥、worker），给站外巡检用
   deepProbe?: () => Promise<DeepHealth>;
+  // 知识库（plan-phase2.md M14）；没配时知识库接口返回 503
+  knowledge?: KnowledgeRuntime | null;
+  // 舆情快路径（plan-phase2.md M15）：人工复核进样本库要算向量；没配时复核只改标签
+  opinionSamples?: { store: SampleStore; embedder: Embedder } | null;
+  // 抽奖页反馈进舆情文本流；默认开
+  opinionStream?: boolean;
 }
 
 const TERMINAL_EVENTS = new Set([
   "run.completed",
   "copilot.completed",
+  "faq.completed",
   "run.failed",
   "run.cancelled",
 ]);
@@ -262,7 +274,10 @@ export function buildApp(d: GatewayDeps): FastifyInstance {
     ledger: d.ledger,
     fail,
     rateLimited,
+    textStream: d.opinionStream === false ? null : (t) => pushText(d.redis, t),
   });
+  registerOpinion(app, { pool: d.pool, redis: d.redis, samples: d.opinionSamples ?? null, fail, rateLimited });
+  registerKnowledge(app, { pool: d.pool, runs, knowledge: d.knowledge ?? null, fail, rateLimited });
 
   // ---------- run ----------
   app.post("/runs", async (req, reply) => {
