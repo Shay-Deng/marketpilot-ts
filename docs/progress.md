@@ -1977,9 +1977,9 @@ node scripts/accept-knowledge.mjs https://marketpilotai.top/api "$STAFF"
   - 幂等键 `copilot-rollback-900001`；审计表两行（试执行、执行），执行人 `ops-owner`。
   - 回读：Copilot 管理状态 CLOSED，底座 `close`；`/healthz/deep` 正常。
 - **发现的缺口**：命令网关支持下线，但 gateway 和页面上都没有发起下线的入口（Copilot 的意图里也没有"下线"）。这次只能用一次性脚本。
-  - ~~要不要加"下线"按钮~~ **已加（用户要求；本机已完成，线上待部署）**，见下一节。
+  - ~~要不要加"下线"按钮~~ **已加并上线（用户要求）**，见下一节。
 
-### 「活动配置」页加下线按钮（2026-12-07，本机已完成，线上未部署）
+### 「活动配置」页加下线按钮（2026-12-07，已上线）
 - **依据**：design.md §运行中活动的变更分级，冻结项要改就下线旧活动、重建新活动；每个写操作要有审批和幂等。命令网关早就支持 `ROLLBACK_STRATEGY_CONFIG`，这次只补发起入口，Java 侧没改。
 - **gateway**：
   - `POST /copilot/activities/:id/offline/preview`：读底座当前配置哈希，确认是 Copilot 建的、还是 ACTIVE，再试执行，不签票据。通过就返回审批卡，否则 409。
@@ -1998,5 +1998,9 @@ node scripts/accept-knowledge.mjs https://marketpilotai.top/api "$STAFF"
   - 底座 `state = close`。
   - 审批记录在 `agent_command_audit`（两行）和 `copilot_decision`（OFFLINE / APPROVE / DONE，带票据号）里都有。
   - 控制台没有报错。
-- **上线**：需要重建 gateway 和 web（worker 共用 gateway 的镜像），不用迁移，也不用改 `.env`。线上目前没有 ACTIVE 的 Copilot 活动（900001 已下线），上线后的验收可以用 API 预览 900001，预期返回 409"已经下线"。
+- **上线（2026-12-07）**：重建 gateway 和 web 后更新（worker 共用 gateway 的镜像），不用迁移，也没改 `.env`。线上验收：
+  - 预览 900001 返回 409"活动 900001 已经下线"；活动号不合法返回 400，没登录返回 401；
+  - 列表里 900001 是 CLOSED；页面包里有「批准并下线」；
+  - `/healthz/deep` 全部 ok。
+  - 线上目前没有 ACTIVE 的 Copilot 活动，所以没在线上点完整流程，完整流程以本机验收为准。
 
