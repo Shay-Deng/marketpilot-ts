@@ -32,6 +32,11 @@ const ACTIONS: Record<string, RcaAction[]> = {
   ],
 };
 const DEFAULT_FAULT_ACTIONS: RcaAction[] = [{ type: "MANUAL_CHECK", risk: "low", needsApproval: false, description: "交给值班同学按断点人工核对" }];
+
+// 故障码对应的处置建议（文字），知识库的故障码段落用（plan-phase2.md M14）
+export function suggestedActions(code: string): string[] {
+  return (ACTIONS[code] ?? []).map((a) => a.description ?? a.type);
+}
 const NO_ISSUE_ACTIONS: RcaAction[] = [{ type: "REPLY_CUSTOMER", risk: "low", needsApproval: false, description: "按解释话术回复用户" }];
 const INCONCLUSIVE_ACTIONS: RcaAction[] = [{ type: "ESCALATE_TO_ONCALL", risk: "low", needsApproval: false, description: "升级给值班同学，附上已收集的证据" }];
 

@@ -1,0 +1,19 @@
+{
+  "name": "@marketpilot/agents-faq",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@marketpilot/contracts": "workspace:*",
+    "@marketpilot/harness": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  }
+}

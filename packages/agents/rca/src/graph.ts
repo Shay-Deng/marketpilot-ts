@@ -303,6 +303,8 @@ export function buildRcaGraph(deps: RcaDeps) {
     if ("stage" in shape && out["stage"] === undefined && s.breakResult && s.breakResult.kind !== "NONE") out["stage"] = s.breakResult.finding.stage;
     if ("userId" in shape) out["userId"] = ex.userId;
     if ("activityId" in shape) out["activityId"] = ex.activityId;
+    // 知识检索按事件时间选版本：取排查时间窗的终点
+    if ("at" in shape && out["at"] === undefined) out["at"] = ex.window.to;
     return out;
   }
 
