@@ -1,10 +1,14 @@
 import {
+  ActivityDrawsResult,
   AcquisitionPlan,
   type AcquisitionPort,
   GET_REGISTRATIONS_MAX,
   LIST_CHANGES_MAX,
   PortError,
   Registration,
+  type RiskActionRecord,
+  RiskActionRecord as RiskActionRecordSchema,
+  type RiskBatchPort,
   RiskChangePage,
   RiskGang,
   RiskProfile,
@@ -43,6 +47,12 @@ export class BigMarketRiskSignalPort implements RiskSignalPort {
     return parse(RiskProfile, await this.client.request("GET", `/agent/v1/risk-platform/profiles?${q}`), "getProfile");
   }
 
+  async getProfiles(userIds: string[], scene: RiskScene = "MARKETING"): Promise<RiskProfile[]> {
+    if (userIds.length === 0) return [];
+    if (userIds.length > GET_REGISTRATIONS_MAX) throw new PortError("INVALID_ARGS", `一次最多查 ${GET_REGISTRATIONS_MAX} 个账号`);
+    return parse(z.array(RiskProfile), await this.client.request("POST", "/agent/v1/risk-platform/profiles/batch", { subjectValues: userIds, scene }), "getProfiles");
+  }
+
   async getGang(gangId: string): Promise<RiskGang> {
     return parse(RiskGang, await this.client.request("GET", `/agent/v1/risk-platform/gangs/${encodeURIComponent(gangId)}`), "getGang");
   }
@@ -65,5 +75,29 @@ export class BigMarketAcquisitionPort implements AcquisitionPort {
     if (userIds.length === 0) return [];
     if (userIds.length > GET_REGISTRATIONS_MAX) throw new PortError("INVALID_ARGS", `一次最多查 ${GET_REGISTRATIONS_MAX} 个用户`);
     return parse(z.array(Registration), await this.client.request("POST", "/agent/v1/acquisition/registrations", { userIds }), "getRegistrations");
+  }
+}
+
+// 研判读的批次数据（plan-phase2.md M16）：时间窗里抽过奖的账号聚合、本活动研判处置的风险名单
+export class BigMarketRiskBatchPort implements RiskBatchPort {
+  private readonly client: AgentAdapterClient;
+
+  constructor(client: AgentAdapterClient) {
+    this.client = client;
+  }
+
+  async activityDraws(activityId: string, from: string, to: string): Promise<ActivityDrawsResult> {
+    const q = new URLSearchParams({ activityId, from, to });
+    // 要遍历全部分片，给 15 秒
+    return parse(ActivityDrawsResult, await this.client.request("GET", `/agent/v1/risk/activity-draws?${q}`, undefined, 15_000), "activityDraws");
+  }
+
+  async activeRiskActions(activityId: string): Promise<RiskActionRecord[]> {
+    return this.riskActions(activityId, true);
+  }
+
+  async riskActions(activityId: string, activeOnly: boolean): Promise<RiskActionRecord[]> {
+    const q = new URLSearchParams({ activityId, activeOnly: String(activeOnly) });
+    return parse(z.array(RiskActionRecordSchema), await this.client.request("GET", `/agent/v1/risk/actions?${q}`), "riskActions");
   }
 }

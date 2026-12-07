@@ -33,4 +33,4 @@ export {
   prepareSubmitWith,
   stableStringify,
 } from "./copilot/port.js";
-export { BigMarketAcquisitionPort, BigMarketRiskSignalPort } from "./risk/port.js";
+export { BigMarketAcquisitionPort, BigMarketRiskBatchPort, BigMarketRiskSignalPort } from "./risk/port.js";
