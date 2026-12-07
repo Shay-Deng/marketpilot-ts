@@ -1,4 +1,4 @@
-import type { Evidence, RcaReport, RunEvent } from "@marketpilot/contracts";
+import type { CopilotInterrupt, CopilotResult, Evidence, RcaReport, RunEvent } from "@marketpilot/contracts";
 
 // gateway 客户端：开发时 Vite 把 /api 代理到 :3000，生产由 Caddy 转发
 
@@ -165,6 +165,41 @@ export interface EvalLatest {
   };
 }
 
+// 活动配置 Copilot
+export interface CopilotSummary {
+  runId: string;
+  request: string;
+  status: string;
+  waiting: "QUESTION" | "APPROVAL" | null;
+  outcome: string | null;
+  createdAt: string;
+}
+
+export interface CopilotDetail {
+  runId: string;
+  status: string;
+  error: string | null;
+  request: string;
+  pending: CopilotInterrupt | null;
+  result: CopilotResult | null;
+  decisions: { kind: string; decision: string | null; approver: string | null; idempotency_key: string | null; ticket_id: string | null; detail: unknown; at: string }[];
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface ManagedActivityRow {
+  activityId: number;
+  strategyId: number;
+  state: string;
+  configHash: string;
+  drift: string | null;
+  createdBy: string;
+  runId: string;
+  createdAt: string;
+}
+
+const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
+
 export const api = {
   me: () => req<Me>("/auth/me"),
   login: (code: string) => req<{ ok: true; role?: string }>("/auth/login", { method: "POST", body: JSON.stringify({ code }) }),
@@ -192,7 +227,27 @@ export const api = {
   ticket: (id: string) => req<TicketView>(`/runs/${id}/ticket`),
   cancel: (id: string) => req<{ ok: true }>(`/runs/${id}/cancel`, { method: "POST" }),
   evalLatest: () => req<EvalLatest>("/eval/latest"),
+  copilotStatus: () => req<{ enabled: boolean }>("/copilot/status"),
+  copilotStart: (request: string, idempotencyKey: string) => req<{ runId: string; deduplicated: boolean }>("/copilot/runs", post({ request, idempotencyKey })),
+  copilotRuns: () => req<CopilotSummary[]>("/copilot/runs"),
+  copilotRun: (id: string) => req<CopilotDetail>(`/copilot/runs/${id}`),
+  copilotAnswer: (id: string, text: string) => req<unknown>(`/copilot/runs/${id}/answer`, post({ text })),
+  copilotApprove: (id: string, approver: string) => req<unknown>(`/copilot/runs/${id}/approve`, post({ approver })),
+  copilotReject: (id: string, approver: string, reason: string) => req<unknown>(`/copilot/runs/${id}/reject`, post({ approver, ...(reason.trim() ? { reason: reason.trim() } : {}) })),
+  copilotRevise: (id: string, approver: string, feedback: string) => req<unknown>(`/copilot/runs/${id}/revise`, post({ approver, feedback })),
+  copilotActivities: () => req<ManagedActivityRow[]>("/copilot/activities"),
 };
+
+// 订阅 Copilot 会话事件：停在反问 / 审批时不关，回复后图接着跑、事件接着推；结束才关
+export function subscribeCopilot(runId: string, onEvent: (e: RunEvent) => void): () => void {
+  const es = new EventSource(`${BASE}/runs/${runId}/events`);
+  es.onmessage = (m) => {
+    const e = JSON.parse(m.data) as RunEvent;
+    onEvent(e);
+    if (e.type === "copilot.completed" || e.type === "run.failed" || e.type === "run.cancelled") es.close();
+  };
+  return () => es.close();
+}
 
 // 订阅 run 事件：EventSource 断线会自动带 Last-Event-ID 重连；收到终态事件后主动关闭
 export function subscribeRun(runId: string, onEvent: (e: RunEvent) => void, onError?: () => void): () => void {

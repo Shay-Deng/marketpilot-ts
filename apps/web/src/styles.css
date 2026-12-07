@@ -561,3 +561,11 @@ tr.clickable:hover {
   border-radius: 6px;
   background: #f1f8f3;
 }
+/* 活动配置 Copilot */
+.copilot textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; margin: 6px 0; }
+.copilot-log { max-height: 260px; overflow: auto; font-size: 12px; background: rgba(127, 127, 127, 0.06); padding: 8px; border-radius: 6px; white-space: pre-wrap; }
+.copilot table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 6px 0; }
+.copilot th, .copilot td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line, #d0d7de); }
+.copilot .warnings { margin: 6px 0; padding-left: 18px; font-size: 13px; }
+.copilot tr.clickable { cursor: pointer; }
+.copilot tr.clickable:hover { background: rgba(127, 127, 127, 0.08); }
