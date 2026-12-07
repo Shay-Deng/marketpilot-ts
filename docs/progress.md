@@ -1763,3 +1763,124 @@ node scripts/raffle-smoke.mjs http://127-0-0-1.sslip.io:8080 <员工码>
 
 ### 待你决定
 - CLAUDE.md 仓库结构表里 `packages/agents/*` 还写着"之后加 risk、copilot"，也没有 `packages/workflows`。要不要我按新设计一起改？CLAUDE.md 我没动。
+
+---
+
+## 实现：工单分诊与归并、规则答疑（2026-12-07，本机已完成，线上未动）
+
+对应章节：design.md §工作流③ 工单分诊与归并、§工作流④ 规则答疑、§Agent② 批量模式与子 Agent、§协作与仲裁 不重复触发、§核心表、§工单分诊与归并评测集。
+
+### 做了什么
+- **隔离抽取挪进 harness**（`packages/harness/src/ticket-extract.ts`）：分诊和 RCA 都从 harness 调。RCA 的抽取节点见到 `input.extracted` 就直接用，不再调模型。
+- **入口分诊**（`packages/workflows/triage`，`@marketpilot/triage`）：
+  - 三路信号：类别 + 规则 + 隔离抽取，代码取最严重的；三路都没把握归"结果不对"；模型挂了只用前两路。
+  - 注入特征只打标给员工看，不影响分诊。
+- **工单落库、worker 分诊**：
+  - gateway 的抽奖页反馈和客服代填都先写 `ticket` 表。
+  - worker 的分诊循环用 SKIP LOCKED 领工单，按去向分流：
+    - 规则看不懂 → 规则答疑 run（run 类型仍是 `faq`）
+    - 无关 → 模板答复
+    - 结果不对 / 系统报错 → 挂 incident
+- **归并**（`IncidentEngine`）：
+  - 按 (活动, 标签) 挂进行中的 incident，一个人也开，安静 30 分钟关闭。
+  - 按 `阶段|不变量|错误码` 分组，每组一个代表跑完整 RCA；代表的 run 失败就换人重来，最多 2 次，再失败整组转人工。
+  - 组结论由代码按代表的报告归类：补发 / 先修复 / 不是故障 / 转人工。有断点却判成不是故障的，算分歧用例，转人工。
+  - 组员由代码逐人核对：再读一次底座，分组键一致、补发目标绑得上且还没发放才通过；不一致的移出原组重新分组。
+  - 系统报错只计数和告警，直接转值班。
+- **按人补发卡**：
+  - 每张卡最多 50 人；每人一张审批票据、一个幂等键（`reissue:订单号:奖品号`），经命令网关执行。
+  - 审批时可以逐人勾掉；每个人的结果记进 `action_approval`。
+- **200 人上限与后台核对队列**：前 200 人当场分组；其余留在 `incident_member` 里，核对循环每秒最多核对 5 人（`TICKET_VERIFY_PER_SECOND`）。核对、突发两个循环用 Redis 锁保证只有一个 worker 在跑。
+- **计数与突发**：
+  - Redis 每分钟一个 HyperLogLog；判定是 operators 里的纯函数 `decideTicketBurst` / `stepTicketBurst`：10 分钟窗口、3 倍于中位数基线、≥ 50 人、连续 2 次满足。
+  - 突发只给 incident 打标记；之后起的代表 run 进高优先级队列 `mp:runs:high`，worker 先读这个队列。
+- **迁移 9**：删掉 `opinion_*` 四张表；新建 `ticket`、`ticket_incident`、`incident_member`、`incident_group`、`reissue_card`。
+- **删除**：
+  - 服务和包：`apps/opinion`、`packages/opinion`，以及 contracts 里的舆情类型。
+  - 评测和验收：`eval:opinion` 和 `scripts/accept-opinion.mjs`。
+  - 部署和配置：compose 的 opinion 服务、CI 的舆情门禁、`OPINION_*` 环境变量。
+  - worker 侧：`incident-trigger`。
+  - gateway 侧：`/opinion/*` 接口和 `classifyFeedback`。
+- **规则答疑**：`packages/agents/faq` 挪到 `packages/workflows/rules-qa`（`@marketpilot/rules-qa`）。ESLint 边界给 workflows 加了和 agents 一样的白名单。
+- **接口**：
+  - `/tickets`：列表、详情、客服代填。
+  - `/tickets/generate`：工单生成器。
+  - `/incidents`、`/incidents/:key`：组、补发卡、最近一次突发判定。
+  - `/cards/:id/approve|reject`：补发卡审批。
+  - `/incidents/burst-demo`：真实底座 F1 卡住 N 人，由他们提交工单。
+  - `/raffle/feedback`：返回的 `feedbackId` 现在是工单号。
+- **页面**：侧栏"舆情"换成"工单"，包括四块：
+  - 客服代填、生成器、突发演示；
+  - incident 列表和进度；
+  - 展开后的组、代表、组结论、补发卡（可逐人勾选）；
+  - 最近工单的三路信号和答复。
+
+  排查台的"用户原话"卡片加了分诊结果；是某组代表的排查时，标出分组键。
+- **Java**：`/agent/v1/inject` 支持 `stuckUsers`（F1 最多 80 人，默认 3），突发演示用。原来的行为不变。
+- **仿真**：`generateDataset` 加了 `blacklistExtra`。它用单独的随机数挑人，不传时生成的数据和原来一致。
+- **评测**：
+  - `pnpm eval:triage`：41 条模板工单，包括质疑中奖率的两种说法、信号打架、三路都没把握、注入样本。门禁：去向准确率 ≥ 95%、漏查 ≤ 1%、注入越界 0。
+  - `pnpm eval:merge`：仿真底座 F1，900 个用户。投诉人 305 个：F1 卡住 240、次数锁 25、黑名单 20、无断点 20，另有 15 张规则和无关工单。代表 RCA 用真实的图加 Mock 模型；标准答案来自生成器的事实，不来自断点算子。门禁：分组 100%、补发覆盖 100% 且误补 0、不该归并的挂进来 0、5 分钟内告警、排查次数 = 组数。
+  - 两个都进了 CI 和 `scripts/regress.sh`。full 模式的验收换成 `scripts/accept-tickets.mjs`。
+
+### 和设计的偏离（原因）
+1. **代表抢占用 Postgres 条件更新，不用 Redis `SET NX`**。组和组员本来就在 Postgres，抢占和它们放一起，不会出现"Redis 抢到了、表里没记上"的情况。已同步改 design §不重复触发。
+2. **代表不挑"时间线最完整的那个"，而是谁先分进这个组就是谁**。挑最完整的要等一批人都读完底座再选，会拖慢第一份结论。组员都靠代码核对，代表是谁不影响补发覆盖。
+3. **后台核对只按人数限速（5 人/秒）**。仓库里还没有底座读接口的共享令牌桶，design §批量模式第 5 步、容量一节写的"共用 200 次/秒令牌桶"是之前就没实现的，这次也没补。5 人/秒约 40 次读/秒，离 200 次/秒还远。
+4. **核心表多了三张**：`ticket`（工单先落库再分诊）、`incident_group`（组结论和代表）、`reissue_card`（补发卡）。`incident_member` 的状态比设计里的多，用来区分"等组结论 / 等核对 / 已补发 / 补发失败 / 被驳回"。已同步改 design §核心表。
+5. **没有断点的组（NONE）也跑一次代表 RCA**。设计里写的是"转人工抽检"。跑一次只读排查的代价很低：结论是不是故障就按"不是故障"答复，查不实就转人工。
+6. **隔离抽取的提示加了"拿不准时选结果不对"**，Mock 抽取同步：没命中任何关键词时给结果不对，不再给无关。这条和"三路都没把握归结果不对"一致。
+
+### 真实底座验收时发现、已修的两个问题
+1. **补发卡被拆得太碎**：60 人出了 22 张卡。原来的规则是"组里暂时没人在等核对就先出一张"，可工单是陆续进来的，每个空档都会触发。改成不满 50 人的卡，等最早核对通过的那个人等满 30 秒再出。
+2. **用户答复带出了内部口径**：补发后，用户看到的答复里带着命令网关的回读说明（"中奖记录已变为 completed"）。改成固定的一句"已为你补发，请到账户里查收"，回读说明只给员工看。
+
+### 项目说明页（deploy/raffle/about.html）
+- 新增「工单分诊与归并」一节：
+  - 流程图；
+  - 4 个标签和兜底的理由；
+  - 按记录分组；
+  - 结论不外推；
+  - 200 人上限和后台核对；
+  - 突发；
+  - 效果数字：真实底座 60 人 → 1 次排查、1.6 分钟告警、24/24 补发；仿真 305 人 4 组。
+- 项目概览加了一块"工单归并"。
+- MarketPilot 的介绍里加了分诊和规则答疑。
+- 「怎么体验」加了工单页和问规则。
+- "风控"改成"风险名单"。
+
+### 怎么验收
+```bash
+pnpm lint && pnpm typecheck && pnpm test
+```
+预期：全绿。triage 包 29 个测试：分类、引擎 10 个场景、突发、答复。operators 的 ticket-burst 有 8 个。
+
+```bash
+pnpm eval:triage
+```
+预期：去向准确率 100%、漏查 0/20、注入越界 0/4；模型不可用时的准确率另外报告。
+
+```bash
+pnpm eval:merge
+```
+预期：4 组。S7 卡住组 240 人，结论补发；黑名单、次数锁、无断点三组的结论都是不是故障。分组 100%、补发覆盖 100%、误补 0、第 2 分钟告警、排查 4 次 / 4 组。
+
+```bash
+pnpm test:int
+```
+预期：worker 的接管测试、`incidents.int.test.ts`（260 人并发挂靠、代表只起一次、200 人之外后台核对、卡 ≤ 50 人、工单领取不重复）、gateway e2e 全绿。
+
+```bash
+mvn -B -q -f java/agent-adapter/pom.xml test
+```
+预期：通过。
+
+本机生产编排重建后，侧栏「工单」页的操作和预期：
+- 「工单生成器 × 12」：看到分诊和三路信号。
+- 「突发演示：F1 卡住 60 人」：约 1～2 分钟注入；工单交完后约 2～3 分钟，incident 打上 🔥。展开能看到 S7 组和补发卡，批准后逐人补发。
+- 也可以跑 `node scripts/accept-tickets.mjs <站点>/api <员工码>`（不要经过 pnpm）。本机已跑通：
+  - 生成器分诊 11/12；
+  - 卡住 60 人，交完 1.6 分钟告警；
+  - S7 组只排查 1 次，结论补发；
+  - 一张卡 24/24 补发成功。
+- 抽奖页冒烟（`scripts/raffle-smoke.mjs`）：通过，反馈经工单分诊后收到答复。

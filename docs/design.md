@@ -458,10 +458,11 @@ interface RcaReport {
 
 incident 开启时生成一次 `incidentKey = hash(活动, 标签, 开启时的窗口)`。之后同类工单都挂在这个 key 下，安静 30 分钟才关闭，所以一次跨了好几个窗口的事件只算一个 incident。
 
-排查按组抢占：`SET incidentKey:分组键 runId NX EX 7200`，抢到的才为这一组创建排查 run。
+排查按组抢占：在 `incident_group` 上做条件更新（`UPDATE … SET rep_ticket_id = $1 WHERE rep_ticket_id IS NULL AND conclusion IS NULL`），更新成功的才为这一组创建排查 run；run 的幂等键 = hash(incidentKey, 分组键) + 第几次，数据库层再兜一次底。
 
 - 同一组继续挂进来的人只做代码核对，不新建 run。只有出现新的分组键，才起新的排查。
-- run 以失败结束时删除这个 key，下一个挂进来的人可以重新创建，避免"抢到了却没查成"。
+- run 以失败结束时清空代表，换一个组员重来，最多 2 次；还不成就整组转人工，避免"抢到了却没查成"。
+- 实现时从 Redis `SET NX` 改成了 Postgres 条件更新：组、组员、结论本来就在 Postgres，抢占和它们放在一起是同一个事务的事，不会出现 Redis 里抢到了、数据库里没记上的情况（2026-12-07，见 `docs/progress.md`）。
 
 ### 结论冲突时听谁的【必背】
 
@@ -1085,8 +1086,11 @@ Agent 服务和底座一样按 SLO 运营。**prompt、工具描述、模型版�
 | `context_fragment` | hash、content | 上下文快照（内容寻址） |
 | `knowledge_chunk` | 文本、向量、代码版本 | RAG |
 | Java 侧 `agent_command` | idempotency\_key（唯一）、type、status、result | 命令幂等 |
-| `ticket_incident` | incident\_key、activity\_id、label、status、opened\_at、last\_ticket\_at、closed\_at、burst（是否突发、告警时间、去重人数、基线） | 同类工单归并，客服看到的"同类问题排查中" |
-| `incident_member` | incident\_key、ticket\_id、user\_id、group\_key（阶段 + 不变量 + 错误码）、status（PENDING / VERIFIED / MISMATCH / CARDED / DONE）、verified\_at、approval\_id | 分组、后台核对队列和补发进度；持久化，worker 重启不丢 |
+| `ticket` | ticket\_id、source、user\_id、activity\_id、content、category、draw\_at、status（NEW / TRIAGING / ROUTED / ANSWERED / FAILED）、label、signals（三路信号和合并理由）、extract、run\_id、incident\_key、reply | 工单先落库，worker 的分诊循环领走（SKIP LOCKED）；抽取结果随工单进 RCA |
+| `ticket_incident` | incident\_key、activity\_id、label、status、opened\_at、last\_ticket\_at、closed\_at、burst（是否突发、告警时间、判定理由） | 同类工单归并，客服看到的"同类问题排查中" |
+| `incident_member` | incident\_key、ticket\_id、user\_id、rank（挂靠顺序）、group\_key（阶段 + 不变量 + 错误码）、status（PENDING / GROUPED / VERIFY / VERIFIED / CARDED / REISSUED / REISSUE\_FAILED / REJECTED / ANSWERED / MANUAL）、order\_id、award\_id、mismatches、card\_id | 分组、后台核对队列和补发进度；持久化，worker 重启不丢 |
+| `incident_group` | incident\_key + group\_key、kind（FAULT / EXPECTED / NONE）、rep\_ticket\_id、run\_id、attempts、verdict、conclusion（REISSUE / FIX\_FIRST / NOT\_FAULT / MANUAL）、divergent | 每组一个代表的 RCA 和代码归类的组结论；代表抢占也在这张表上 |
+| `reissue_card` | card\_id、incident\_key、group\_key、run\_id、status（OPEN / EXECUTING / DONE / REJECTED）、decided\_by | 按人补发的批量审批卡，每张 ≤ 50 人；每个人的补发仍是独立命令和幂等键 |
 
 ### SSE 事件类型
 

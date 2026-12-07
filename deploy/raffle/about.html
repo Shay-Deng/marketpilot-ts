@@ -79,7 +79,7 @@
   .agent span { background:var(--field); border:1px solid #2a3866; color:var(--ink); padding:5px 11px; border-radius:8px; }
   .agent i { color:var(--brand); font-style:normal; font-weight:700; text-shadow:0 0 8px rgba(91,140,255,.8); }
   /* 顶部摘要：面试官只看一分钟也能看完 */
-  .tldr { display:grid; grid-template-columns:repeat(3, 1fr); gap:12px; margin:16px 0 4px; }
+  .tldr { display:grid; grid-template-columns:repeat(2, 1fr); gap:12px; margin:16px 0 4px; }
   .tldr div { position:relative; overflow:hidden; background:var(--field); border:1px solid var(--line); border-radius:10px; padding:12px 16px; font-size:13px; line-height:1.65; }
   .tldr div::before { content:""; position:absolute; left:0; top:0; right:0; height:2px; background:linear-gradient(90deg, var(--brand), #a78bfa, transparent); }
   .tldr b { display:block; font-size:14px; color:var(--brand-2); margin-bottom:3px; }
@@ -102,6 +102,7 @@
     <a href="#flow">抽奖业务流</a>
     <a href="#loadtest">压测报告</a>
     <a href="#agent">Agent 排查</a>
+    <a href="#merge">工单分诊与归并</a>
     <a href="#try">怎么体验</a>
   </div>
 
@@ -111,11 +112,18 @@
     <div class="tldr">
       <div><b>横向扩展</b>定位到瓶颈是每次抽奖 7.4 条 Redis 命令，加本地缓存降到 1.4 条；两节点从 1.8 万到 8.3 万 QPS。<a href="#loadtest">看过程</a></div>
       <div><b>排查 Agent</b>LangGraph 编排，结论必须引用证据；真实底座注入 7 类故障全部查对，一次约 0.004 元。<a href="#agent">看原理</a></div>
+      <div><b>工单归并</b>同一个故障 60 人投诉：只跑 1 次模型排查，其余由代码逐人核对、按人补发；1.6 分钟告警。<a href="#merge">看做法</a></div>
       <div><b>一分钟体验</b><a href="/">抽奖页</a>抽一次 → 抽奖记录上点「对结果有疑问」→ 约 10 秒后收到答复；客服在 <a id="agentLink3" href="/">排查台</a>看证据和报告。</div>
     </div>
     <ul>
       <li><b>抽奖平台</b>（Java 8 / Spring Boot / DDD）：活动、次数账户、抽奖策略、规则树、库存、发奖、积分返利。依赖 MySQL（分库分表）、Redis（Redisson）、RabbitMQ、Elasticsearch + canal。</li>
-      <li><b>MarketPilot</b>（TypeScript / LangGraph.js）：用户在抽奖页提反馈，Agent 沿抽奖链路 8 个阶段取证、定位断点、出报告；客服审批后经 Java 命令网关补发。</li>
+      <li><b>MarketPilot</b>（TypeScript / LangGraph.js）：用户在抽奖页提反馈，先分诊：
+        <ul>
+          <li>"结果不对"交给排查 Agent：沿抽奖链路 8 个阶段取证、定位断点、出报告。客服审批后，经 Java 命令网关补发。</li>
+          <li>"规则看不懂"按活动规则条款答疑，答复带条款引用。</li>
+          <li>同一个故障很多人投诉时，自动归并成一次排查。</li>
+        </ul>
+      </li>
       <li>本站部署在一台 2 核 8G 的云服务器上，全部用 Docker Compose 编排；中间件只在内部网络，不对外暴露端口。</li>
     </ul>
   </section>
@@ -222,7 +230,7 @@
     </div>
     <ul>
       <li><b>模型只负责推理</b>：计数、阈值、置信度、紧急程度都由代码算；结论必须引用证据库里的证据，引用校验不过不允许下"找到根因"。</li>
-      <li><b>回给用户的话和内部原因分开</b>：售罄、黑名单、风控这类原因只给客服看，用户只收到一句通用答复。</li>
+      <li><b>回给用户的话和内部原因分开</b>：售罄、黑名单、风险名单这类原因只给客服看，用户只收到一句通用答复。</li>
       <li><b>唯一的写操作是补发</b>：要员工审批，走 Java 命令网关（验票 + 幂等表），执行后回读核对是否到账；重复批准会被幂等拦下。</li>
       <li><b>可恢复</b>：checkpoint 落 Postgres；worker 被杀，另一个 worker 从断点接着跑，排查不丢。</li>
     </ul>
@@ -241,12 +249,63 @@
     </ul>
   </section>
 
+  <section id="merge">
+    <h2>工单分诊与归并：同一个故障，不重复排查</h2>
+    <p>一次发奖故障可能让几百人同时来投诉。每张工单都跑一遍 Agent，又慢又贵，几百份报告也没人看得过来。所以工单入口是一条写死的工作流，不是 Agent。模型只在分诊时做一次抽取，并且和排查共用这一次。</p>
+    <div class="agent">
+      <span>分诊：类别 + 规则 + 隔离抽取，取最严重的</span><i>→</i>
+      <span>同类工单挂到一个 incident</span><i>→</i>
+      <span>按底座记录分组（阶段 + 不变量 + 错误码）</span><i>→</i>
+      <span>每组 1 个代表跑完整排查</span><i>→</i>
+      <span>代码逐人核对</span><i>→</i>
+      <span>按人补发，每张审批卡 ≤ 50 人</span>
+    </div>
+    <ul>
+      <li><b>4 个标签，宁可多查</b>：结果不对 &gt; 系统报错 &gt; 规则看不懂 &gt; 无关。几路信号打架时取更严重的；三路都没把握，按结果不对处理。把"结果不对"错分成"规则看不懂"，用户的奖可能就没人补；反过来只是多跑一次只读排查。</li>
+      <li><b>按记录分组，不按文本分组</b>：同样说"没到账"，可能是发奖任务卡住，也可能是次数锁走了兜底、命中黑名单（这两种都是预期结果）。分组键由代码从底座记录算出来，同一个键只起一次排查。</li>
+      <li><b>结论不外推</b>：
+        <ul>
+          <li>代表查出的根因只决定这一组怎么处理。</li>
+          <li>组里每个人都要由代码再读一次底座：分组键一致、补发目标对得上、还没到账，才进补发卡。</li>
+          <li>每人一张审批票据、一个幂等键，所以重复批准不会补第二次。</li>
+        </ul>
+      </li>
+      <li><b>200 人足够看清根因</b>：前 200 人当场分组。其余的人进持久化的后台核对队列，每秒核对 5 人，不压垮底座；补发照样覆盖到每个人。</li>
+      <li><b>突发只管告警和优先级</b>：
+        <ul>
+          <li>按分钟用 HyperLogLog 统计去重投诉人数，看 10 分钟滑动窗口。</li>
+          <li>同时满足两条才算突发：超过过去一小时中位数的 3 倍，且不少于 50 人。连续两次满足才告警。</li>
+          <li>告警后，这个 incident 的排查改走高优先级队列。</li>
+          <li>计数和判定全部由代码算；模型挂了，照样分诊、照样告警。</li>
+        </ul>
+      </li>
+    </ul>
+
+    <h3>效果（2026-12-07）</h3>
+    <div class="kpis">
+      <div class="kpi"><div class="v">60 人 → 1 次</div><div class="k">真实底座注入发奖故障、卡住 60 人，全部提交工单：只起 1 次代表排查，60 人都进了补发卡</div></div>
+      <div class="kpi"><div class="v">1.6 分钟</div><div class="k">工单交完到突发告警（要求连续两分钟满足，≤ 5 分钟）</div></div>
+      <div class="kpi"><div class="v">24 / 24</div><div class="k">批准一张补发卡，逐人经命令网关补发，回读核对全部到账</div></div>
+      <div class="kpi"><div class="v">305 人 · 4 组</div><div class="k">仿真回放：发奖卡住、次数锁、黑名单、没有断点混在一起，分组 100% 正确，补发覆盖 100%，误补 0，模型排查 4 次</div></div>
+    </div>
+    <ul>
+      <li>分诊评测 41 条：质疑中奖率的两种说法、信号打架、提示注入样本都在里面。去向准确率 100%，"结果不对"漏查 0；注入只能把标签改得更严重，改不出写操作。</li>
+    </ul>
+  </section>
+
   <section id="try">
     <h2>怎么体验</h2>
     <ul>
       <li><b>当用户</b>：回<a href="/">抽奖页</a>，转盘或九宫格抽几次；在抽奖记录上点「对结果有疑问」提反馈，大约 10 秒后「我的反馈」里出现答复。</li>
       <li><b>当客服</b>：用员工码进 <a id="agentLink2" href="/">Agent 排查台</a>，在「历史」里看刚才那条反馈的用户原话、排查过程和证据。</li>
       <li><b>看故障排查</b>：排查台的「排查演示」页能往底座注入真实故障（发奖消息丢失、库存被改、规则树接错……），再让 Agent 查。</li>
+      <li><b>看工单归并</b>：排查台的「工单」页有两个入口。
+        <ul>
+          <li>「工单生成器」：看 4 类工单怎么分诊。</li>
+          <li>「突发演示」：往底座注入发奖故障、卡住 60 人，让他们提交工单。约 2 分钟后告警；展开 incident，能看到分组、代表排查和补发卡，批准后逐人补发。</li>
+        </ul>
+      </li>
+      <li><b>问规则</b>：在抽奖页提反馈时选「规则看不懂」（比如"大奖要抽几次才能抽中？"），答复里会注明依据的是哪一条活动规则。</li>
     </ul>
   </section>
 </main>
