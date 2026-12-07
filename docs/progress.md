@@ -1143,3 +1143,85 @@ pnpm --filter @marketpilot/adapter-big-market test   # 26 个通过，含互转�
 scripts/regress.sh quick                         # 全仓 lint / typecheck / test、Java mvn test、RCA 门禁 16/16
 REBUILD=1 scripts/regress.sh full                # 再加本机生产编排：租约接管、真实底座 F1–F7 7/7、抽奖页冒烟（本次已跑，全部通过）
 ```
+
+## M11 Copilot 接底座 + 图 + 页面（2026-12-07，本机已完成；第 2 阶段连续推进中，线上未动）
+
+对应章节：design §Agent① 活动配置 Copilot（流程 1–8）、§命令信封、§确定性校验器、§运行中活动的变更分级、§评测；plan-phase2.md M11、D1、D3、D4。
+
+### 已完成
+
+- **Java 命令网关**（`java/agent-adapter/.../copilot/`）：
+  - 四个新命令：`SUBMIT_STRATEGY_CONFIG`（新建活动）、`ADD_STOCK`、`EXTEND_END`、`ROLLBACK_STRATEGY_CONFIG`（下线）。
+  - 流程：幂等 → 只读预检 → 验票（试执行跳过）→ 事务里先占票据和命令行再写配置 → 调底座装配接口 → 回读（内容哈希、Redis 查找表逐格）。
+  - 用新建的受限账号 `agent_cfg` 写（D1）：只有 9 张配置表的 SELECT / INSERT / UPDATE 和 award 的 SELECT。
+  - `agent_strategy_config` 登记 Copilot 建过的活动；每分钟比对一次哈希和查找表，被人改过写 `CONFIG_DRIFT`（D4）。
+  - 读接口 `/agent/v1/copilot/{catalog,next-ids,activities,activities/{id},assembly/{sid}}`。
+- **contracts**：Copilot 端口、反问 / 审批中断、回复、结果、`copilot.waiting` / `copilot.completed` 事件、run 状态 `WAITING_INPUT`。
+- **adapter-big-market**：真实底座端口 `BigMarketCopilotPort`，和规则一样的内存版 `InMemoryCopilotPort`（测试、评测用）。
+- **agents/copilot**（新包，只依赖 contracts / harness / operators）：
+  - 图：抽取 →（缺字段）interrupt 反问，最多 2 次 → 生成 ⇄ 校验（收敛保护：同一条报错连续两轮或满 3 轮就停）→ 语义评审 → 成本模拟 → 生成配置行 → 网关试执行 → interrupt 审批卡 → 带票据提交 → 回读核对。
+  - 补库存 / 延期：读当前配置（只认 Copilot 建过的活动）→ 试执行 → 审批 → 提交。
+  - 改运行中活动的概率、奖品、规则树：直接拒绝。
+  - 写命令走 8 步工具生命周期：试执行是 `low_write`，提交是 `high_write`，没有票据过不了审批这一步。
+  - interrupt 之前的节点不做副作用，恢复时整段重跑也安全。
+- **worker**：
+  - 按 `agent_run.agent` 分发。
+  - Copilot 停在反问 / 审批时"停车"：状态改成 `WAITING_INPUT` / `WAITING_APPROVAL`，放掉租约，尝试次数清零。
+  - 收到回复后重新入队，从 checkpoint 接着跑。
+  - 迁移 4：`copilot_session`（停在哪、拿什么恢复、结果）、`copilot_decision`（每次回答和决定留痕，票据只记 id）。
+- **gateway**（员工权限，`COPILOT_ENABLED` 开关）：
+  - `POST /copilot/runs`、`GET /copilot/runs[/:id]`、`POST .../answer|approve|reject|revise`、`GET /copilot/activities`。
+  - 批准时由 gateway 按审批卡上的类型、幂等键、payload 签票据（有效 10 分钟），worker 和模型拿不到密钥。
+  - SSE 收到 `copilot.completed` 关闭；停车时流不关，回复后事件接着推。
+- **web**：新标签页"活动配置"。示例需求、过程日志、反问回答框、审批卡、结果与回读、Copilot 建过的活动（含漂移）、最近会话。
+  - 审批卡内容：奖池、配置概率 / 装配后概率 / 最终中奖率、库存、预计发出、抽空概率、成本 P95 / 最坏 vs 预算、警告、试执行结果。
+- **抽奖页**支持 `?activity=<活动号>`，Copilot 新建的活动能直接在页面上抽。
+- **评测**：`pnpm eval:copilot`，12 条用例。
+  - 用例覆盖：完整需求、反问一次、反问两次交给人、拒改概率、提示注入、补库存、延期、驳回、Mock 故意犯错改一轮、一直犯错触发收敛保护。
+  - 门禁：3 轮内收敛率 ≥ 95%，结局 100% 符合预期，P0 为 0。
+  - P0 包括：未经批准落库、提交内容和审批卡不一致、校验有错却生效、回读不一致却说已生效。
+  - 已加进 `scripts/regress.sh` quick。
+- **验收脚本**：
+  - `scripts/accept-copilot.mjs`：真实底座、真实模型，一条龙。已加进 full 回归，跑完再用抽奖页抽一次新活动。
+  - `scripts/armory-check.mjs <策略号>`：TS 装配算法和底座 Redis 查找表逐格对照。
+
+### 发现
+
+- **qwen-flash 做不对两件事**，本机真实模型跑时暴露：
+  - 概率加法：四个概率加起来 0.9，连改 3 轮都不等于 1。
+  - 规则树结构：把 fallback 写在库存节点上，每棵树用不同的兜底奖品。
+  - 处理：概率和兜底成本上限改由代码算（见偏离）。规则树在提示里给一份过 V1–V7 的完整示例草案，测试保证示例本身合格。
+  - 改完后一轮就过，审批、提交、回读一致。
+- **JDBC 把 `tinyint(1)` 读成布尔值**（`strategy_rule.rule_type`），TS 侧的 zod 不认。Java 规范化时转成 0 / 1。
+
+### 偏离设计（附原因）
+
+- **兜底奖品的概率由代码补齐**（`operators/draft-repair.ts`）：兜底概率 = 1 − 其他奖品概率之和，按万分之一的整数算。
+  - 原因：概率是代码该算的数（硬约束 4），模型只负责非兜底奖品。
+  - 只在规则树里恰好一个兜底奖品、其他概率都在 4 位小数以内、其他之和小于 1 时补；否则原样交给 V2 报错。补了会在过程日志里写一行。
+- **V3 预算报错写出最坏成本的构成和兜底成本上限。** 上限 = (预算 − 有库存奖品 − 权重档位) / 总抽奖次数。生成提示里也给出代码算好的预算分配：兜底占 60%，其余给有库存奖品。模型不用自己做乘法。
+- **提交只用来新建活动。** 已有活动只接受补库存、延期、下线，对应"运行中结构冻结"。改结构请下线后重建。
+- **Copilot 只能改自己建的活动**（登记在 `agent_strategy_config` 里的）。种子活动 100301 不受 Copilot 管理。
+- **新事件类型 `copilot.waiting` / `copilot.completed`**，没有改 `run.completed`。RCA 的事件和页面一个字没动。
+
+### 已自行决定
+
+- **配置行由 TS 转好，以一个规范化 JSON 字符串放进平铺的 payload。** 票据签的是这个字符串的哈希，内容哈希只由 Java 算。新建活动的 `expectedConfigHash` 固定为 `NEW`。
+- **新活动、策略、sku 编号从 900001 起**，和底座种子数据错开。
+- **受限账号的本机密码是 `agent_cfg_dev_only`。** 线上 M17 部署时必须换掉，并在服务器上跑 `scripts/apply-agent-schema.sh`：已有的数据卷不会再执行初始化脚本。
+- **奖品目录里 `user_credit_blacklist` 标成不可发放。** 它是底座黑名单专用奖品，不让模型选。
+- **票据有效期 10 分钟**（RCA 动作是 5 分钟）。批准后要等 worker 领到、跑完提交，留余量。
+- **Copilot 只接真实底座。** 没配 `AGENT_ADAPTER_URL` 时接口返回 404，页面提示不可用。
+- **Mock 模型的"故意犯错"改成代码补不了的错**（非兜底概率之和超过 1），校验循环和收敛保护照样被测到。
+
+### 怎么验收
+
+```bash
+pnpm --filter @marketpilot/agents-copilot test    # 15 个：反问 / 回答、改错一轮、收敛保护、驳回、改参数、拒改概率、补库存、非 Copilot 活动、试执行被拒、回读不一致、兜底补齐、示例草案合格
+pnpm eval:copilot                                  # 12 条用例，门禁：收敛率 100%、结局 100%、P0 0
+scripts/regress.sh quick                           # 全仓 lint / typecheck / test、Java mvn test、RCA 门禁、Copilot 门禁
+REBUILD=1 scripts/regress.sh full                  # 再加本机生产编排：租约接管、F1–F7、抽奖页冒烟、Copilot 真实底座验收 + 抽新活动
+node --import tsx scripts/armory-check.mjs 100006  # 种子策略：TS 装配和底座 Redis 逐格一致（OLOGN，总 97030）
+```
+
+页面上：员工登录 → "活动配置" → 点"缺信息（会反问）" → 回答"预算 2 万，预计 3000 人" → 看审批卡 → 批准 → 结果显示"已生效、回读一致" → 下方"Copilot 建过的活动"多一行 → 打开 `raffle.<主站>/?activity=<新活动号>` 能抽。

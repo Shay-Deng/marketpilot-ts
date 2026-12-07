@@ -56,4 +56,10 @@ node scripts/accept-real-base.mjs "$BASE/api" "$STAFF"
 step "抽奖页冒烟"
 node scripts/raffle-smoke.mjs "$BASE" "$STAFF"
 
+step "活动配置 Copilot（真实模型）：反问 → 审批 → 新建并装配 → 回读 → 拒改概率 → 补库存；新活动能抽"
+COPILOT_OUT="$(node scripts/accept-copilot.mjs "$BASE/api" "$STAFF")" || { echo "$COPILOT_OUT"; exit 1; }
+echo "$COPILOT_OUT"
+NEW_ACT="$(echo "$COPILOT_OUT" | sed -n 's/^新建的活动：\([0-9]*\).*/\1/p')"
+[ -n "$NEW_ACT" ] && node scripts/raffle-smoke.mjs "$BASE" "$STAFF" "$NEW_ACT"
+
 echo; echo "full 回归全部通过"
