@@ -88,4 +88,4 @@ kill "$sse_pid" 2>/dev/null || true
 grep -o '"seq":[0-9]*' "$SSE" | cut -d: -f2 | awk 'NR>1 && $1!=p+1 {bad=1} {p=$1} END {exit bad}' && ok "SSE 事件序号连续（$(grep -c '^data:' "$SSE") 条）" || fail "SSE 事件序号不连续"
 grep -q '"type":"run.completed"' "$SSE" && ok "SSE 收到 run.completed" || fail "SSE 没有收到 run.completed"
 
-echo "全部通过。被 SIGTERM 的 worker 会由 restart 策略拉起；也可以手动 docker start $victim"
+echo "全部通过。被 SIGTERM 的 worker（$victim）退出时会重新启动"
