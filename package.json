@@ -15,6 +15,7 @@
     "test:takeover": "pnpm --filter @marketpilot/worker test:takeover",
     "eval:quick": "tsx packages/eval/src/cli.ts quick",
     "eval:full": "tsx packages/eval/src/cli.ts full",
+    "eval:copilot": "tsx packages/eval/src/copilot-cli.ts",
     "dev": "pnpm --parallel --filter @marketpilot/gateway --filter @marketpilot/worker --filter @marketpilot/web run dev",
     "test:int": "pnpm --filter @marketpilot/worker test:takeover && pnpm --filter @marketpilot/gateway test:int"
   },

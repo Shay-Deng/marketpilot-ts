@@ -25,6 +25,9 @@ step "Java agent-adapter 测试"
 step "RCA 评测门禁（Mock 模型，16 个用例）"
 pnpm eval:quick
 
+step "Copilot 评测门禁（Mock 模型，12 个用例）"
+pnpm eval:copilot
+
 [ "$MODE" = "full" ] || { echo; echo "quick 回归全部通过"; exit 0; }
 
 # 员工码从环境文件里取第一个，不打印

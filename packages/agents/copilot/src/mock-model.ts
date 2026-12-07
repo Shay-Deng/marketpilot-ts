@@ -60,7 +60,7 @@ export class CopilotMockModel implements ModelGateway {
       ? "ADD_STOCK"
       : /延期|延长/.test(t)
         ? "EXTEND_END"
-        : /改概率|调概率|调高|调低|换奖品|改规则/.test(t)
+        : /改概率|调概率|调高|调低|换奖品|改规则/.test(t) || (/活动\s*\d{5,}/.test(t) && /概率/.test(t))
           ? "MODIFY_RUNNING"
           : "CREATE";
     const dates = [...t.matchAll(/(\d{4})-(\d{2})-(\d{2})/g)].map((m) => shanghaiMidnight(m[1]!, m[2]!, m[3]!));

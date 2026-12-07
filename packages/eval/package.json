@@ -12,7 +12,10 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@langchain/langgraph": "1.7.5",
+    "@marketpilot/adapter-big-market": "workspace:*",
     "@marketpilot/adapter-fake": "workspace:*",
+    "@marketpilot/agents-copilot": "workspace:*",
     "@marketpilot/agents-rca": "workspace:*",
     "@marketpilot/contracts": "workspace:*",
     "@marketpilot/harness": "workspace:*",

@@ -4,3 +4,4 @@ export * from "./judge.js";
 export * from "./runner.js";
 export * from "./metrics.js";
 export * from "./report.js";
+export * from "./copilot.js";
