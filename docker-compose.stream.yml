@@ -1,0 +1,122 @@
+# 实时指标流水线（plan-phase2.md M13；design §实时行为流水线：高并发设计）。叠加在 prod + base 之上：
+#   docker compose --env-file .env.prod-local -f docker-compose.prod.yml -f docker-compose.base.yml -f docker-compose.stream.yml up -d
+# 链路：底座 MySQL binlog → canal-stream（第二个 Canal 实例，RocketMQ 模式，只订阅中奖记录表）→ RocketMQ topic raffle-behavior（48 个队列）
+#       → stream（消费组 activity-stream，SimpleConsumer 批量拉取、本地预聚合、每秒刷 MarketPilot 的 Redis、刷成功才确认）
+# 抽奖链路完全不感知流水线：这里的容器全停了也不影响抽奖。RocketMQ 只在 stream 网络上，不对外暴露端口
+name: marketpilot
+
+x-log: &log
+  logging:
+    driver: json-file
+    options:
+      max-size: "50m"
+      max-file: "3"
+
+services:
+  rmq-namesrv:
+    image: apache/rocketmq:5.5.0
+    command: ["sh", "mqnamesrv"]
+    restart: unless-stopped
+    environment:
+      JAVA_OPT_EXT: "-Xms256m -Xmx256m -Xmn128m"
+    mem_limit: 512m
+    networks: [stream]
+    <<: *log
+
+  # Broker 里同时跑 gRPC proxy（--enable-proxy，端口 8081）：5.x 的 Node.js 客户端走 proxy，Canal 的 4.x 客户端直连 Broker
+  rmq-broker:
+    image: apache/rocketmq:5.5.0
+    command: ["sh", "mqbroker", "--enable-proxy", "-n", "rmq-namesrv:9876", "-c", "/home/rocketmq/broker.conf"]
+    restart: unless-stopped
+    environment:
+      NAMESRV_ADDR: rmq-namesrv:9876
+      JAVA_OPT_EXT: "-Xms768m -Xmx768m -Xmn384m -XX:MaxDirectMemorySize=512m"
+    mem_limit: 1600m
+    volumes:
+      - ./deploy/stream/broker.conf:/home/rocketmq/broker.conf:ro
+    depends_on:
+      rmq-namesrv:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "sh mqadmin clusterList -n rmq-namesrv:9876 2>/dev/null | grep -q broker-a"]
+      interval: 15s
+      timeout: 20s
+      start_period: 60s
+      retries: 10
+    networks: [stream]
+    <<: *log
+
+  # 一次性任务：建 topic（48 个队列，普通消息）和消费组（最多重投 5 次，之后进死信队列 %DLQ%activity-stream）
+  rmq-init:
+    image: apache/rocketmq:5.5.0
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        cd $$ROCKETMQ_HOME/bin &&
+        sh mqadmin updateTopic -n rmq-namesrv:9876 -c DefaultCluster -t raffle-behavior -r 48 -w 48 -a +message.type=NORMAL &&
+        sh mqadmin updateSubGroup -n rmq-namesrv:9876 -c DefaultCluster -g activity-stream -r 5 &&
+        sh mqadmin updateSubGroup -n rmq-namesrv:9876 -c DefaultCluster -g activity-stream-loadtest -r 5
+    depends_on:
+      rmq-broker:
+        condition: service_healthy
+    networks: [stream]
+    <<: *log
+
+  canal-stream:
+    image: canal/canal-server:v1.1.7
+    entrypoint: ["/bin/bash", "/stream-canal/entrypoint.sh"]
+    restart: unless-stopped
+    environment:
+      JAVA_OPTS: ${CANAL_STREAM_JAVA_OPTS:--Xms256m -Xmx512m -Xmn128m}
+    mem_limit: 768m
+    volumes:
+      - ./deploy/stream/canal:/stream-canal:ro
+      # 复用底座给 Canal 建的复制账号：口令在底座自己的配置里，不复制进本仓库
+      - ${BIG_MARKET_HOME}/docs/dev-ops/canal/instance.properties:/base-canal/instance.properties:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+      rmq-init:
+        condition: service_completed_successfully
+    networks: [base, stream]
+    <<: *log
+
+  stream:
+    image: marketpilot-app:latest
+    init: true
+    restart: unless-stopped
+    command: ["node", "--import", "tsx", "apps/stream/src/main.ts"]
+    env_file:
+      - path: ${APP_ENV_FILE:-.env}
+        required: false
+    environment:
+      REDIS_URL: redis://redis:6379
+      ROCKETMQ_ENDPOINTS: rmq-broker:8081
+      ROCKETMQ_TOPIC: raffle-behavior
+      ROCKETMQ_GROUP: activity-stream
+      AGENT_ADAPTER_URL: http://agent-adapter:8099
+      AGENT_ADAPTER_TOKEN: ${AGENT_ADAPTER_TOKEN}
+      BASE_TZ_OFFSET: "+08:00"
+      # 风险名单增量同步间隔：设计是 60 秒；演示环境 5 秒（mock 中台的变更流水很小），剧本"先标后抽"时抽奖能被认作风险账号
+      STREAM_RISK_SYNC_MS: ${STREAM_RISK_SYNC_MS:-5000}
+    # 多个消费者：POP 消费不绑定队列，加实例就能扩容；检测任务靠 Redis 锁只在一个实例上算
+    deploy:
+      replicas: ${STREAM_REPLICAS:-2}
+    mem_limit: 512m
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    depends_on:
+      redis:
+        condition: service_healthy
+      rmq-init:
+        condition: service_completed_successfully
+    networks: [default, stream]
+    <<: *log
+
+networks:
+  stream:

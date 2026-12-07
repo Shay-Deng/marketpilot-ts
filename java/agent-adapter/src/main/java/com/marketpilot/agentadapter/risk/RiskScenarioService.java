@@ -120,13 +120,8 @@ public class RiskScenarioService {
                     devices.get(i % devices.size()), "Redmi Note 12", c.segment(23), i % 4 == 3 ? "VIRTUAL" : "SMS_PLATFORM", c.id("addr_k_"), i, 0));
         }
         normalRegistrations(c, normals, "深圳南山区");
-        injector.prepareUsers(concat(batch, normals));
-
-        // 开场集中、机械地开抽：每个号 5 次，间隔 80 毫秒
-        burst(c, batch, 5, 80);
-        natural(c, normals, 1, 3);
-
-        // 中台：召回约 0.8（12 个里标出 10 个），按设备把新号关联回老团伙；设备本身也是高风险主体
+        // 中台在注册环节就识别了（先标后抽，流水线抽奖时能认出风险账号）：召回约 0.8（12 个里标出 10 个），
+        // 按设备把新号关联回老团伙；设备本身也是高风险主体
         List<String> labeled = batch.subList(0, 10);
         for (String u : labeled) {
             int idx = batch.indexOf(u);
@@ -146,6 +141,11 @@ public class RiskScenarioService {
         String falsePositive = normals.get(c.rnd.nextInt(normals.size()));
         repo.upsert(new Profile("ACCOUNT", falsePositive, "MARKETING", c.between(66, 72), List.of("ACCOUNT.LOW_CREDIT"),
                 List.of(reason("LOW_CREDIT", "账号信用分低于阈值", Map.of(), 30)), null, null, "MODEL", MODEL_VERSION, null, c.now.plusDays(90)));
+
+        injector.prepareUsers(concat(batch, normals));
+        // 开场集中、机械地开抽：每个号 5 次，间隔 80 毫秒
+        burst(c, batch, 5, 80);
+        natural(c, normals, 1, 3);
 
         c.notes.put("gangId", gang);
         c.notes.put("batch", batch);
@@ -207,11 +207,7 @@ public class RiskScenarioService {
                     devices.get(i % devices.size()), "Redmi 12C", seg, phone, c.id("addr_b" + (i % 2) + "_"), i / 2, 0));
         }
         normalRegistrations(c, normals, "成都锦江区");
-        injector.prepareUsers(concat(batch, normals));
-        burst(c, batch, 4, 80);
-        natural(c, normals, 1, 3);
-
-        // 中台：单个看像新用户，只标出 6 个（接码号 + 多开）
+        // 中台在注册环节就标了一部分（先标后抽）：单个看像新用户，只标出 6 个（接码号 + 多开）
         List<String> labeled = batch.subList(0, 6);
         for (String u : labeled) {
             repo.upsert(new Profile("ACCOUNT", u, "MARKETING", c.between(68, 80), List.of("ACCOUNT.SMS_PLATFORM", "DEVICE.MULTI_OPEN"),
@@ -223,6 +219,9 @@ public class RiskScenarioService {
         c.notes.put("batch", batch);
         c.notes.put("labeled", labeled.size());
         c.notes.put("devices", devices.size());
+        injector.prepareUsers(concat(batch, normals));
+        burst(c, batch, 4, 80);
+        natural(c, normals, 1, 3);
         return done(c, batch.get(0), "ACQUISITION_FRAUD",
                 "活动 " + ACTIVITY_ID + " 风控告警：有报备的拉新渠道带来一批新账号，开抽时间高度集中（剧本 R3）");
     }
