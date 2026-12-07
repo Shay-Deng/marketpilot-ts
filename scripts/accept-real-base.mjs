@@ -56,7 +56,12 @@ ok(`真实底座在线：MySQL ${status.health.baseMysql} · Redis ${status.heal
 // F2 / F3 / F4 / F5 需要底座日志索引（agent-adapter 配了 BASE_LOG_PATH）；没配就跳过
 const logIndexed = status.health.decisionLog?.enabled === true;
 if (!logIndexed) console.log("⚠️ agent-adapter 没有配 BASE_LOG_PATH，跳过 F2 / F3 / F4 / F5");
-const SCENARIOS = (status.scenarios ?? []).map((s) => s.id).filter((id) => logIndexed || !["F2", "F3", "F4", "F5"].includes(id));
+// ONLY=F4,F2 只跑这几个场景（对比实验用）
+const ONLY = process.env.ONLY ? new Set(process.env.ONLY.split(",")) : null;
+const SCENARIOS = (status.scenarios ?? [])
+  .map((s) => s.id)
+  .filter((id) => logIndexed || !["F2", "F3", "F4", "F5"].includes(id))
+  .filter((id) => !ONLY || ONLY.has(id));
 const tally = Object.fromEntries(SCENARIOS.map((id) => [id, [0, 0]]));
 for (let round = 1; round <= ROUNDS; round++) {
   for (const scenario of SCENARIOS) {

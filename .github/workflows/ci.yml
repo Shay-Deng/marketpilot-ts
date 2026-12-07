@@ -49,6 +49,13 @@ jobs:
       - name: Eval gate
         run: pnpm eval:quick
 
+      # 知识检索评测门禁（plan-phase2.md M14）：内存库 + Mock 向量 / 精排，Recall@5 ≥ 0.9、答疑忠实率 ≥ 0.8
+      - name: Knowledge eval gate
+        run: pnpm eval:kb
+
+      - name: Opinion eval gate (burst replay)
+        run: pnpm eval:opinion
+
   # Java agent-adapter（接真实底座）：单测含与 TS 侧对拍的审批票据固定向量
   java:
     runs-on: ubuntu-latest

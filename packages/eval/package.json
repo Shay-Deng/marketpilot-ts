@@ -16,10 +16,13 @@
     "@marketpilot/adapter-big-market": "workspace:*",
     "@marketpilot/adapter-fake": "workspace:*",
     "@marketpilot/agents-copilot": "workspace:*",
+    "@marketpilot/agents-faq": "workspace:*",
     "@marketpilot/agents-rca": "workspace:*",
     "@marketpilot/contracts": "workspace:*",
     "@marketpilot/harness": "workspace:*",
+    "@marketpilot/knowledge": "workspace:*",
     "@marketpilot/operators": "workspace:*",
+    "@marketpilot/opinion": "workspace:*",
     "@marketpilot/simulator": "workspace:*",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
