@@ -301,3 +301,30 @@ CREATE TABLE IF NOT EXISTS acq_registration (
   KEY idx_plan (plan_id),
   KEY idx_device (device_id)
 ) COMMENT='增长 / 渠道系统（mock）：注册归因';
+
+-- ---------------------------------------------------------------------------------------------
+-- 处置记录（plan-phase2.md M16、D5；design §本项目自己的表 activity_risk_action）：
+-- 研判建议、审批通过后由命令网关写入；带处置依据快照（当时的画像 version、等级、标签、命中原因），撤销不删行
+USE agent_adapter;
+
+CREATE TABLE IF NOT EXISTS activity_risk_action (
+  id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  action_id         VARCHAR(64)  NOT NULL COMMENT '审批卡编号（一张卡一批账号）',
+  activity_id       BIGINT       NOT NULL,
+  user_id           VARCHAR(128) NOT NULL,
+  action_type       VARCHAR(32)  NOT NULL COMMENT 'ADD_TO_RISK_LIST',
+  snapshot          JSON         NOT NULL COMMENT '处置依据快照：画像 version、等级、标签、命中原因',
+  member_reason     VARCHAR(256) NOT NULL COMMENT '入选原因（群体证据，代码写）',
+  expire_at         DATETIME(3)  NULL,
+  idempotency_key   VARCHAR(128) NOT NULL,
+  ticket_id         VARCHAR(64)  NOT NULL,
+  approver          VARCHAR(128) NOT NULL,
+  status            VARCHAR(16)  NOT NULL COMMENT 'ACTIVE / EXPIRED / REVOKED',
+  blacklist_written TINYINT      NOT NULL DEFAULT 0 COMMENT '是否同时写进了策略的黑名单规则（D5）',
+  revoke_source     VARCHAR(128) NULL COMMENT '撤销来源：申诉 ID 或人工',
+  run_id            VARCHAR(64)  NULL,
+  created_at        DATETIME(3)  NOT NULL,
+  revoked_at        DATETIME(3)  NULL,
+  UNIQUE KEY uq_action_user (action_id, user_id),
+  KEY idx_activity_status (activity_id, status, user_id)
+) COMMENT='活动风险处置记录';

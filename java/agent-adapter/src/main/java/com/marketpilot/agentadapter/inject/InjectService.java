@@ -141,6 +141,26 @@ public class InjectService {
         return draw(userId);
     }
 
+    // 验证名单处置是否生效（plan-phase2.md M16 验收，只在测试环境）：给这个用户充一次次数、真实抽一次，
+    // 返回抽到的奖品和策略黑名单规则当前的兜底奖品、是否在名单里
+    public Map<String, Object> probeDraw(String userId) {
+        if (!props.inject().enabled()) throw ApiException.denied("故障注入器没有打开（AGENT_INJECT_ENABLED=true 只用于测试环境）");
+        if (userId == null || !userId.matches("^[A-Za-z0-9_]{3,32}$")) throw ApiException.invalid("用户 ID 只能是 3-32 位字母、数字、下划线");
+        prepareUsers(List.of(userId));
+        JsonNode d = draw(userId);
+        String rule = writer(0).queryForObject("select rule_value from strategy_rule where strategy_id = ? and rule_model = 'rule_blacklist'", String.class, strategyId());
+        String[] parts = rule == null ? new String[] {""} : rule.split(":", 2);
+        List<String> members = parts.length > 1 ? List.of(parts[1].split(",")) : List.of();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("userId", userId);
+        out.put("activityId", String.valueOf(ACTIVITY_ID));
+        out.put("awardId", d.path("awardId").asInt());
+        out.put("awardTitle", awardTitle(userId));
+        out.put("blacklistAward", parts[0]);
+        out.put("listed", members.contains(userId));
+        return out;
+    }
+
     public String weightRule() {
         return base.config().queryForObject("select rule_value from strategy_rule where strategy_id = ? and rule_model = 'rule_weight'", String.class, strategyId());
     }
@@ -572,6 +592,10 @@ public class InjectService {
         String current = writer(0).queryForObject("select rule_value from strategy_rule where strategy_id = ? and rule_model = 'rule_blacklist'", String.class, sid);
         String award = current.split(":", 2)[0];
         List<String> members = new ArrayList<>(ORIGINAL_BLACKLIST);
+        // 研判处置写进黑名单的账号（plan-phase2.md D5）不能被注入冲掉：撤销时要从这里移除
+        for (String u : own.jdbc().queryForList("select distinct user_id from activity_risk_action where activity_id = ? and status = 'ACTIVE' and blacklist_written = 1", String.class, ACTIVITY_ID)) {
+            if (!members.contains(u)) members.add(u);
+        }
         members.add(target);
         writer(0).update("update strategy_rule set rule_value = ? where strategy_id = ? and rule_model = 'rule_blacklist'", award + ":" + String.join(",", members), sid);
         own.jdbc().update("insert into agent_config_change (change_id, activity_id, change_time, summary) values (?, ?, ?, ?)",

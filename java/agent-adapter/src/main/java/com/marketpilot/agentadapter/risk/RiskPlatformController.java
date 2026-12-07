@@ -51,6 +51,22 @@ public class RiskPlatformController {
         return p;
     }
 
+    // 一批账号的画像（研判取批次时用，plan-phase2.md M16）：一次最多 500 个，没有画像的不返回
+    @PostMapping("/agent/v1/risk-platform/profiles/batch")
+    public List<Map<String, Object>> profiles(@RequestBody JsonNode body) {
+        String scene = body.path("scene").asText("MARKETING");
+        if (!SCENES.contains(scene)) throw ApiException.invalid("scene 只能是 " + SCENES);
+        List<String> ids = new ArrayList<>();
+        body.path("subjectValues").forEach(n -> ids.add(n.asText()));
+        if (ids.size() > 500) throw ApiException.invalid("一次最多查 500 个");
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (String id : ids) {
+            Map<String, Object> p = repo.profile("ACCOUNT", id, scene);
+            if (p != null) out.add(p);
+        }
+        return out;
+    }
+
     @GetMapping("/agent/v1/risk-platform/gangs/{gangId}")
     public Map<String, Object> gang(@PathVariable String gangId) {
         Map<String, Object> g = repo.gang(gangId);

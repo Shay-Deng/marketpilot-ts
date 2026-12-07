@@ -49,7 +49,8 @@ public class ConfigRepository {
     }
 
     // 受限配置账号的连接，第一次用到时才建（没配 Copilot 的环境不连）
-    synchronized JdbcTemplate writer() {
+    // 风险名单命令（risk.RiskActionCommandService）也用这个账号写黑名单规则（D1、D5）
+    public synchronized JdbcTemplate writer() {
         if (writer == null) {
             HikariConfig c = new HikariConfig();
             c.setJdbcUrl(props.base().jdbcPrefix() + "/big_market?useSSL=false&allowPublicKeyRetrieval=true");

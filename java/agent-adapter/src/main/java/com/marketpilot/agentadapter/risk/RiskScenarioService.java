@@ -195,20 +195,21 @@ public class RiskScenarioService {
         String plan = c.id("P");
         String channel = c.id("DT");
         repo.insertPlan(plan, channel, "地推团队 B 组", "成都武侯区", ACTIVITY_ID, c.now.minusHours(4), c.now.plusHours(4), 40, "渠道运营（计划负责人）");
-        List<String> batch = c.users("b", 20);
+        // 14 个号：处置时要写进底座黑名单规则（列宽 256，D5），20 个号放不下
+        List<String> batch = c.users("b", 14);
         List<String> normals = c.users("n", 8);
-        // 刷量：40 分钟内每 2 分钟注册一个（机械），3 台设备多开，大多是接码号 / 虚拟号，两个地址的变形写法，注册后不用
+        // 刷量：半小时内每 2 分钟注册一个（机械），3 台设备多开，大多是接码号 / 虚拟号，两个地址的变形写法，注册后不用
         List<String> devices = List.of(c.id("dv_m1_"), c.id("dv_m2_"), c.id("dv_m3_"));
         String seg = c.segment(118);
         LocalDateTime t0 = c.now.minusMinutes(45);
         for (int i = 0; i < batch.size(); i++) {
-            String phone = i < 14 ? "SMS_PLATFORM" : i < 18 ? "VIRTUAL" : "CARRIER";
+            String phone = i < 10 ? "SMS_PLATFORM" : i < 12 ? "VIRTUAL" : "CARRIER";
             repo.insertRegistration(new Registration(batch.get(i), t0.plusSeconds(120L * i + c.between(0, 3)), channel, plan, "地推团队 B 组", "成都武侯区",
                     devices.get(i % devices.size()), "Redmi 12C", seg, phone, c.id("addr_b" + (i % 2) + "_"), i / 2, 0));
         }
         normalRegistrations(c, normals, "成都锦江区");
-        // 中台在注册环节就标了一部分（先标后抽）：单个看像新用户，只标出 6 个（接码号 + 多开）
-        List<String> labeled = batch.subList(0, 6);
+        // 中台在注册环节就标了一部分（先标后抽）：单个看像新用户，只标出 4 个（接码号 + 多开）
+        List<String> labeled = batch.subList(0, 4);
         for (String u : labeled) {
             repo.upsert(new Profile("ACCOUNT", u, "MARKETING", c.between(68, 80), List.of("ACCOUNT.SMS_PLATFORM", "DEVICE.MULTI_OPEN"),
                     List.of(reason("SMS_PLATFORM", "注册手机号来自接码平台号段", Map.of(), 30), reason("MULTI_OPEN", "设备上检测到应用多开", Map.of(), 30)),

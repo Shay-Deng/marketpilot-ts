@@ -24,6 +24,12 @@ public class InjectController {
         return welcome.grant(body.path("userId").asText(null));
     }
 
+    // 名单处置验收：让这个用户真实抽一次，看是不是只拿到兜底奖（只在测试环境）
+    @PostMapping("/agent/v1/demo/probe-draw")
+    public java.util.Map<String, Object> probeDraw(@RequestBody JsonNode body) {
+        return svc.probeDraw(body.path("userId").asText(null));
+    }
+
     @PostMapping("/agent/v1/inject")
     public InjectService.Injected inject(@RequestBody JsonNode body) {
         String scenario = body.path("scenario").asText();
