@@ -43,6 +43,9 @@ export function memberOf(r: Record<string, unknown>): MemberRow {
     mismatches: r["mismatches"] as number,
     cardId: (r["card_id"] as string | null) ?? null,
     result: (r["result"] as string | null) ?? null,
+    runId: (r["run_id"] as string | null) ?? null,
+    soloAt: isoOrNull(r["solo_at"]),
+    expectedCode: (r["expected_code"] as string | null) ?? null,
     updatedAt: iso(r["updated_at"]),
   };
 }
@@ -83,6 +86,9 @@ const MEMBER_COLS: Record<string, string> = {
   mismatches: "mismatches",
   cardId: "card_id",
   result: "result",
+  runId: "run_id",
+  soloAt: "solo_at",
+  expectedCode: "expected_code",
   updatedAt: "updated_at",
 };
 const GROUP_COLS: Record<string, string> = {
@@ -264,6 +270,16 @@ export class PgIncidentStore implements IncidentStore {
     const s = setClause(patch, GROUP_COLS, 3);
     if (!s.sql) return;
     await this.pool.query(`UPDATE incident_group SET ${s.sql} WHERE incident_key = $1 AND group_key = $2`, [i, g, ...s.values]);
+  }
+
+  async memberByRun(runId: string) {
+    const r = await this.pool.query("SELECT * FROM incident_member WHERE run_id = $1", [runId]);
+    return r.rows[0] ? memberOf(r.rows[0]) : null;
+  }
+
+  async countSolo(key: string, since: string) {
+    const r = await this.pool.query<{ n: string }>("SELECT count(*) AS n FROM incident_member WHERE incident_key = $1 AND solo_at >= $2", [key, since]);
+    return Number(r.rows[0]!.n);
   }
 
   async groupByRun(runId: string) {

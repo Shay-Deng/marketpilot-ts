@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { MarketingReadPort, RcaReport, TriageLabel } from "@marketpilot/contracts";
 import type { ModelGateway } from "@marketpilot/harness";
 import type { Ontology } from "@marketpilot/operators";
-import { BurstWatcher, IncidentEngine, MINUTE, minuteOf, type StartRcaRequest, type TicketCounter, triageTicket } from "@marketpilot/triage";
+import { BurstWatcher, IncidentEngine, MINUTE, minuteOf, rcaInputOf, soloKeyOf, type StartRcaRequest, type TicketCounter, triageTicket } from "@marketpilot/triage";
 import type { TicketBurstDecision } from "@marketpilot/operators";
 import type { Redis } from "ioredis";
 import type pg from "pg";
@@ -116,26 +116,14 @@ export class TicketService {
     });
   }
 
-  // 代表的 RCA：幂等键按 (incident, 组, 第几次) 算，重复调用不会多建
+  // 代表的 RCA：幂等键按 (incident, 组, 第几次) 算，重复调用不会多建；
+  //   无断点组员的单独排查按 (工单, 发起时间) 算
   private async startRca(r: StartRcaRequest): Promise<string> {
-    const m = r.rep;
     const { run, deduplicated } = await this.d.runs.create(
       {
         agent: "rca",
-        idempotencyKey: `grp-${sha(`${r.incidentKey}|${r.groupKey}`).slice(0, 24)}-${r.attempt}`,
-        input: {
-          ticketText: m.ticketText,
-          userId: m.userId,
-          activityId: m.activityId,
-          reportedAt: m.reportedAt,
-          ...(m.drawAt ? { drawAt: m.drawAt } : {}),
-          ...(m.drawAwardId ? { drawAwardId: m.drawAwardId } : {}),
-          incidentKey: r.incidentKey,
-          groupKey: r.groupKey,
-          ticketId: m.ticketId,
-          // 分诊时已经抽取过：RCA 直接复用，不再调一次模型
-          extracted: { userId: m.userId, activityId: m.activityId, claim: m.claim },
-        },
+        idempotencyKey: r.solo ? soloKeyOf(r.rep.ticketId, r.solo.soloAt) : `grp-${sha(`${r.incidentKey}|${r.groupKey}`).slice(0, 24)}-${r.attempt}`,
+        input: rcaInputOf(r.rep, r.groupKey),
       },
       { createdBy: `incident:${r.incidentKey}` },
     );
@@ -240,11 +228,15 @@ export class TicketService {
     await this.engine.onRunFinished(runId, { status: run.status, report: run.status === "DONE" ? (run.report as RcaReport | null) : null });
   }
 
-  // 补收：组的代表 run 已经结束、组还没有结论（结束时 worker 正好重启之类）
+  // 补收：组的代表 run 已经结束、组还没有结论（结束时 worker 正好重启之类）；
+  //   单独排查的 run 已经结束、组员还在 SOLO（含 gateway 上人工发起的单独排查，worker 只在这里收）
   async sweepFinishedRuns(): Promise<void> {
     const r = await this.d.pool.query<{ run_id: string }>(
-      `SELECT g.run_id FROM incident_group g JOIN agent_run r ON r.run_id = g.run_id
-        WHERE g.conclusion IS NULL AND r.status IN ('DONE', 'FAILED', 'CANCELLED') LIMIT 20`,
+      `(SELECT g.run_id FROM incident_group g JOIN agent_run r ON r.run_id = g.run_id
+         WHERE g.conclusion IS NULL AND r.status IN ('DONE', 'FAILED', 'CANCELLED') LIMIT 20)
+       UNION ALL
+       (SELECT m.run_id FROM incident_member m JOIN agent_run r ON r.run_id = m.run_id
+         WHERE m.status = 'SOLO' AND r.status IN ('DONE', 'FAILED', 'CANCELLED') LIMIT 20)`,
     );
     for (const row of r.rows) await this.onRunFinished(row.run_id);
   }

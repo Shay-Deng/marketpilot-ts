@@ -124,4 +124,45 @@ describe("归并（Postgres）", () => {
     expect(new Set(mine).size).toBe(mine.length);
     expect(mine.length).toBe(20);
   });
+  it("无断点逐人单独排查：run 找得回组员、每小时额度按 incident 计；转人工进人工队列，人工答复后出队", async () => {
+    const store = new PgIncidentStore(pool);
+    const repo = new TicketRepo(pool);
+    const act = `${ACT}9`;
+    const runs: StartRcaRequest[] = [];
+    const engine = new IncidentEngine({
+      store,
+      ontology: {} as Ontology,
+      port: {} as MarketingReadPort,
+      options: { soloPerHour: 2 },
+      startRca: async (r) => {
+        runs.push(r);
+        return `run_${act}_solo_${runs.length}`;
+      },
+      inspect: async (m: MemberRow) => ({ br: { kind: "NONE", uncheckedStages: [] }, snap: { orders: [{ orderId: `o-${m.userId}` }] } as unknown as ChainSnapshot }),
+    });
+    for (const u of ["n1", "n2", "n3"]) {
+      const ticketId = `tk_${act}_${u}`;
+      await repo.create({ ticketId, source: "SIM", userId: u, activityId: act, content: "结果不对", category: "AUTO", drawAt: null, drawAwardId: null, reportedAt: new Date().toISOString(), createdBy: "test" });
+      const m = await engine.attach({ ticketId, userId: u, activityId: act, label: "RESULT_WRONG", ticketText: "x", claim: "x", reportedAt: new Date().toISOString(), drawAt: null, drawAwardId: null });
+      await pool.query("UPDATE ticket SET status = 'ROUTED', label = 'RESULT_WRONG', incident_key = $2 WHERE ticket_id = $1", [ticketId, m.incidentKey]);
+    }
+    expect(runs.every((r) => r.solo)).toBe(true);
+    expect(runs).toHaveLength(2);
+    const n1 = (await store.getMember(`tk_${act}_n1`))!;
+    expect(n1.status).toBe("SOLO");
+    expect((await store.memberByRun(`run_${act}_solo_1`))!.ticketId).toBe(n1.ticketId);
+    expect(await store.countSolo(n1.incidentKey, new Date(Date.now() - 3_600_000).toISOString())).toBe(2);
+    expect((await store.getMember(`tk_${act}_n3`))!.status).toBe("MANUAL");
+
+    await engine.onRunFinished(`run_${act}_solo_2`, { status: "DONE", report: { verdict: "INCONCLUSIVE", evidence: [], confidence: "low", actions: [], unknowns: [] } as unknown as RcaReport });
+    const queue = (await repo.manualQueue(500)).filter((t) => t.activityId === act).map((t) => t.ticketId).sort();
+    expect(queue).toEqual([`tk_${act}_n2`, `tk_${act}_n3`]);
+    await repo.manualReply(`tk_${act}_n3`, "已人工核实", "客服");
+    expect((await repo.manualQueue(500)).filter((t) => t.activityId === act).map((t) => t.ticketId)).toEqual([`tk_${act}_n2`]);
+    const t3 = (await repo.get(`tk_${act}_n3`))!;
+    expect(t3.repliedBy).toBe("客服");
+    expect(t3.reply).toBe("已人工核实");
+    await pool.query("DELETE FROM ticket_incident WHERE activity_id = $1", [act]);
+    await pool.query("DELETE FROM ticket WHERE activity_id = $1", [act]);
+  });
 });

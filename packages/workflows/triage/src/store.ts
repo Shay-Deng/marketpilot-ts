@@ -39,6 +39,10 @@ export interface MemberRow {
   cardId: string | null;
   // 给员工看的处理说明（补发结果、转人工原因）
   result: string | null;
+  // 无断点组员的单独排查（design §无断点的工单与人工队列）：run、起排查的时间、排查给出的预期结果码
+  runId: string | null;
+  soloAt: string | null;
+  expectedCode: string | null;
   updatedAt: string;
 }
 
@@ -97,6 +101,10 @@ export interface IncidentStore {
   claimGroup(incidentKey: string, groupKey: string, repTicketId: string): Promise<boolean>;
   updateGroup(incidentKey: string, groupKey: string, patch: Partial<Omit<GroupRow, "incidentKey" | "groupKey">>): Promise<void>;
   groupByRun(runId: string): Promise<GroupRow | null>;
+  // 单独排查的 run → 组员
+  memberByRun(runId: string): Promise<MemberRow | null>;
+  // 这个 incident 自 since 起自动发起的单独排查次数（每小时上限用）
+  countSolo(incidentKey: string, since: string): Promise<number>;
   // 有已核对、还没进卡的成员的组
   groupsWithVerified(): Promise<GroupRow[]>;
 

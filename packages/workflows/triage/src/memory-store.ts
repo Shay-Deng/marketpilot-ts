@@ -92,6 +92,13 @@ export class MemoryIncidentStore implements IncidentStore {
     const r = this.groups.get(this.gk(i, g));
     if (r) Object.assign(r, patch);
   }
+  async memberByRun(runId: string) {
+    const m = [...this.members.values()].find((x) => x.runId === runId);
+    return m ? { ...m } : null;
+  }
+  async countSolo(key: string, since: string) {
+    return [...this.members.values()].filter((m) => m.incidentKey === key && m.soloAt !== null && m.soloAt >= since).length;
+  }
   async groupByRun(runId: string) {
     const r = [...this.groups.values()].find((x) => x.runId === runId);
     return r ? { ...r } : null;

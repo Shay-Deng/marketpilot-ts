@@ -71,7 +71,7 @@ export type TicketStatus = z.infer<typeof TicketStatus>;
 //   REISSUED / REISSUE_FAILED / REJECTED  补发执行结果 / 审批驳回
 //   ANSWERED  不需要补发，已按组结论答复
 //   MANUAL    转人工（查不实、分歧用例、系统报错转值班）
-export const MEMBER_STATUSES = ["PENDING", "GROUPED", "VERIFY", "VERIFIED", "CARDED", "REISSUED", "REISSUE_FAILED", "REJECTED", "ANSWERED", "MANUAL"] as const;
+export const MEMBER_STATUSES = ["PENDING", "GROUPED", "SOLO", "NEED_DRAW", "VERIFY", "VERIFIED", "CARDED", "REISSUED", "REISSUE_FAILED", "REJECTED", "ANSWERED", "MANUAL"] as const;
 export const MemberStatus = z.enum(MEMBER_STATUSES);
 export type MemberStatus = z.infer<typeof MemberStatus>;
 

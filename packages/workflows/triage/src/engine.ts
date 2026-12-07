@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { GroupConclusion, GroupKind, MarketingReadPort, RcaReport, TriageLabel } from "@marketpilot/contracts";
+import type { GroupConclusion, GroupKind, MarketingReadPort, RcaReport, SubmitRunRequest, TriageLabel } from "@marketpilot/contracts";
 import { type BreakResult, type ChainSnapshot, findFirstBreak, type Ontology } from "@marketpilot/operators";
 import { groupOf, reissueTarget } from "./group.js";
 import { readChainSnapshot } from "./snapshot.js";
@@ -11,6 +11,8 @@ import type { GroupRow, IncidentRow, IncidentStore, MemberRow } from "./store.js
 //   3. 每组一个代表跑完整 RCA，同一个分组键只起一次排查
 //   4. 组员由代码逐人核对（再读一次底座，分组键一致、补发目标绑得上），按人生成补发，每张卡最多 50 人
 //   5. 前 200 人当场分组下结论；其余进后台核对队列，限速核对，补发同样覆盖
+//   6. 没有断点的不共用结论（design §无断点的工单与人工队列）：对得上抽奖的逐人单独排查（每 incident 每小时上限），
+//      对不上任何抽奖的请用户在那次抽奖上反馈，超上限的转人工
 
 export interface TicketIn {
   ticketId: string;
@@ -31,6 +33,38 @@ export interface StartRcaRequest {
   attempt: number;
   // 突发的 incident 排查优先级升到最高
   priority: "high" | "normal";
+  // 无断点组员的单独排查：幂等键按工单和发起时间算，不按组
+  solo?: { soloAt: string };
+}
+
+// 排查 run 的输入：组代表、单独排查、人工发起的单独排查共用
+export function rcaInputOf(m: MemberRow, groupKey: string): SubmitRunRequest["input"] {
+  return {
+    ticketText: m.ticketText,
+    userId: m.userId,
+    activityId: m.activityId,
+    reportedAt: m.reportedAt,
+    ...(m.drawAt ? { drawAt: m.drawAt } : {}),
+    ...(m.drawAwardId ? { drawAwardId: m.drawAwardId } : {}),
+    incidentKey: m.incidentKey,
+    groupKey,
+    ticketId: m.ticketId,
+    // 分诊时已经抽取过：RCA 直接复用，不再调一次模型
+    extracted: { userId: m.userId, activityId: m.activityId, claim: m.claim },
+  };
+}
+
+export function soloKeyOf(ticketId: string, soloAt: string): string {
+  return `solo-${ticketId}-${Date.parse(soloAt)}`;
+}
+
+// 单独排查的结论 → 组员状态（代码归类）
+//   不是故障 → 按预期结果或正常结果答复；找到根因 → 分歧，转人工；拿不准、没跑完 → 转人工
+export function soloOutcomeOf(outcome: { status: string; report: RcaReport | null }): { status: "ANSWERED" | "MANUAL"; expectedCode: string | null; result: string } {
+  const r = outcome.status === "DONE" ? outcome.report : null;
+  if (r?.verdict === "NO_ISSUE") return { status: "ANSWERED", expectedCode: r.expectedCode ?? null, result: r.expectedCode ? `单独排查：不是故障（${r.expectedCode}）` : "单独排查：链路正常" };
+  if (r?.verdict === "ROOT_CAUSE_FOUND") return { status: "MANUAL", expectedCode: null, result: "分歧用例：代码没看出断点，单独排查却找到根因，转人工确认" };
+  return { status: "MANUAL", expectedCode: null, result: "单独排查没能查实，转人工" };
 }
 
 export interface EngineOptions {
@@ -40,9 +74,11 @@ export interface EngineOptions {
   maxAttempts: number;
   // 不满 50 人的补发卡最多等多久就先出
   cardWaitMs: number;
+  // 无断点组员单独排查的上限：每个 incident 每小时最多几次
+  soloPerHour: number;
 }
 
-export const DEFAULT_ENGINE_OPTIONS: EngineOptions = { sampleSize: 200, cardSize: 50, quietMs: 30 * 60_000, maxAttempts: 2, cardWaitMs: 30_000 };
+export const DEFAULT_ENGINE_OPTIONS: EngineOptions = { sampleSize: 200, cardSize: 50, quietMs: 30 * 60_000, maxAttempts: 2, cardWaitMs: 30_000, soloPerHour: 20 };
 
 export interface EngineDeps {
   store: IncidentStore;
@@ -145,6 +181,9 @@ export class IncidentEngine {
       mismatches: 0,
       cardId: null,
       result: systemError ? "系统报错：已转技术值班" : null,
+      runId: null,
+      soloAt: null,
+      expectedCode: null,
       updatedAt: at,
     });
     if (m.status === "PENDING" && m.rank <= this.o.sampleSize) await this.process(m);
@@ -200,6 +239,10 @@ export class IncidentEngine {
       mismatches: m.mismatches + (mismatched ? 1 : 0),
       updatedAt: this.iso(),
     };
+    if (g.kind === "NONE") {
+      await this.placeNone({ ...m, ...base }, snap);
+      return;
+    }
     if (group.conclusion) {
       // 组已经有结论：这次读底座就是核对
       await this.apply({ ...m, ...base }, group, target);
@@ -207,6 +250,36 @@ export class IncidentEngine {
     }
     await s.updateMember(m.ticketId, { ...base, status: "GROUPED" });
     await this.ensureRep(group, { ...m, ...base, status: "GROUPED" });
+  }
+
+  // 没有断点：不选代表、不挂组结论，逐人处理
+  private async placeNone(m: MemberRow, snap: ChainSnapshot): Promise<void> {
+    const s = this.d.store;
+    // 订单读失败（null）不下结论：抛给调用方，下一轮再试
+    if (snap.orders === null) throw new Error("读抽奖订单失败，稍后重试");
+    const common = { groupKey: m.groupKey, kind: m.kind, orderId: m.orderId, awardId: m.awardId, mismatches: m.mismatches };
+    if (!m.drawAt && snap.orders.length === 0) {
+      await s.updateMember(m.ticketId, { ...common, status: "NEED_DRAW", result: "时间窗里没有抽奖记录，请用户在那次抽奖上反馈", updatedAt: this.iso() });
+      return;
+    }
+    const now = this.now();
+    const used = await s.countSolo(m.incidentKey, new Date(now.getTime() - 60 * MINUTE).toISOString());
+    if (used >= this.o.soloPerHour) {
+      await s.updateMember(m.ticketId, { ...common, status: "MANUAL", result: `本 incident 一小时内已单独排查 ${used} 次，超出上限，转人工`, updatedAt: this.iso() });
+      return;
+    }
+    const soloAt = now.toISOString();
+    // 先占额度再起 run：并发时宁可少起，不多起
+    await s.updateMember(m.ticketId, { ...common, status: "SOLO", soloAt, runId: null, result: null, updatedAt: soloAt });
+    const inc = await s.getIncident(m.incidentKey);
+    try {
+      const runId = await this.d.startRca({ incidentKey: m.incidentKey, groupKey: m.groupKey ?? "NONE", rep: m, attempt: 1, priority: inc?.burst ? "high" : "normal", solo: { soloAt } });
+      await s.updateMember(m.ticketId, { runId });
+      this.log("无断点，单独排查", { ticketId: m.ticketId, runId });
+    } catch (err) {
+      await s.updateMember(m.ticketId, { status: "PENDING", soloAt: null, updatedAt: this.iso() });
+      throw err;
+    }
   }
 
   // 按组结论处理一个已核对的人
@@ -252,7 +325,15 @@ export class IncidentEngine {
   async onRunFinished(runId: string, outcome: { status: string; report: RcaReport | null }): Promise<void> {
     const s = this.d.store;
     const group = await s.groupByRun(runId);
-    if (!group || group.conclusion) return;
+    if (!group) {
+      const solo = await s.memberByRun(runId);
+      if (solo?.status !== "SOLO") return;
+      const o = soloOutcomeOf(outcome);
+      await s.updateMember(solo.ticketId, { status: o.status, expectedCode: o.expectedCode, result: o.result, updatedAt: this.iso() });
+      this.log("单独排查结束", { ticketId: solo.ticketId, runId, status: o.status });
+      return;
+    }
+    if (group.conclusion) return;
     if (outcome.status !== "DONE" || !outcome.report) {
       if (group.attempts < this.o.maxAttempts) {
         // 换一个人（或同一个人）重来

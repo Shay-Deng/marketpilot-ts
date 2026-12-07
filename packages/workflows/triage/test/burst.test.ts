@@ -18,7 +18,7 @@ describe("BurstWatcher", () => {
       port: {} as MarketingReadPort,
       now: () => new Date(now),
       startRca: async () => "run-1",
-      inspect: async () => ({ br: { kind: "NONE", uncheckedStages: [] }, snap: {} as never }),
+      inspect: async () => ({ br: { kind: "NONE", uncheckedStages: [] }, snap: { orders: [] } as never }),
     });
     const alerts: string[] = [];
     const watcher = new BurstWatcher({ counter, store, onAlert: (a) => void alerts.push(a.incidentKey) });

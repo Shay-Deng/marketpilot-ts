@@ -419,6 +419,23 @@ const MIGRATIONS: { id: number; name: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS reissue_card_incident_idx ON reissue_card (incident_key, created_at);
     `,
   },
+  {
+    id: 10,
+    name: "solo rca for no-break members, manual queue",
+    sql: `
+      -- 无断点的组员逐人单独排查（design §无断点的工单与人工队列）
+      ALTER TABLE incident_member ADD COLUMN IF NOT EXISTS run_id text;
+      ALTER TABLE incident_member ADD COLUMN IF NOT EXISTS solo_at timestamptz;
+      ALTER TABLE incident_member ADD COLUMN IF NOT EXISTS expected_code text;
+      CREATE INDEX IF NOT EXISTS incident_member_run_idx ON incident_member (run_id) WHERE run_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS incident_member_solo_idx ON incident_member (incident_key, solo_at) WHERE solo_at IS NOT NULL;
+      -- 人工队列：转人工的组员（按状态查）、分诊失败或规则答疑没命中的工单
+      CREATE INDEX IF NOT EXISTS incident_member_manual_idx ON incident_member (updated_at DESC) WHERE status = 'MANUAL';
+      -- 人工答复
+      ALTER TABLE ticket ADD COLUMN IF NOT EXISTS replied_by text;
+      ALTER TABLE ticket ADD COLUMN IF NOT EXISTS replied_at timestamptz;
+    `,
+  },
 ];
 
 export async function migrate(pool: pg.Pool): Promise<number[]> {

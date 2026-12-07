@@ -19,13 +19,14 @@ const STUCK = "S7|S7.task_completes_within_T|AWARD_TASK_STUCK";
 const FAILED = "S7|S7.task_completes_within_T|AWARD_TASK_FAILED";
 const LOCK = "S4|S4.fallback_has_reason|QUOTA_LOCK_FALLBACK";
 
-function snapOf(userId: string, orderId: string, delivered = false): ChainSnapshot {
+// draws：时间窗里有没有抽奖订单；null 表示读订单失败
+function snapOf(userId: string, orderId: string, delivered = false, draws: boolean | null = true): ChainSnapshot {
   return {
     userId,
     activityId: "100301",
     dataAsOf: "2026-12-07T10:00:00Z",
     quota: null,
-    orders: [],
+    orders: draws === null ? null : draws ? [{ orderId, at: "2026-12-07T09:50:00Z" }] : [],
     chain: [],
     tree: [],
     stock: [],
@@ -37,24 +38,25 @@ function snapOf(userId: string, orderId: string, delivered = false): ChainSnapsh
   } as unknown as ChainSnapshot;
 }
 
-function setup(keys: Record<string, string>, opts: { sampleSize?: number } = {}) {
+function setup(keys: Record<string, string>, opts: { sampleSize?: number; soloPerHour?: number } = {}) {
   const store = new MemoryIncidentStore();
   let now = T0;
   const runs: StartRcaRequest[] = [];
   const delivered = new Set<string>();
+  const draws = new Map<string, boolean | null>();
   const engine = new IncidentEngine({
     store,
     ontology: {} as Ontology,
     port: {} as MarketingReadPort,
     now: () => new Date(now),
-    options: { sampleSize: opts.sampleSize ?? 200 },
+    options: { sampleSize: opts.sampleSize ?? 200, ...(opts.soloPerHour ? { soloPerHour: opts.soloPerHour } : {}) },
     startRca: async (r) => {
       runs.push(r);
       return `run-${runs.length}`;
     },
-    inspect: async (m: MemberRow) => ({ br: brOf(keys[m.userId]!, `o-${m.userId}`), snap: snapOf(m.userId, `o-${m.userId}`, delivered.has(m.userId)) }),
+    inspect: async (m: MemberRow) => ({ br: brOf(keys[m.userId]!, `o-${m.userId}`), snap: snapOf(m.userId, `o-${m.userId}`, delivered.has(m.userId), draws.has(m.userId) ? draws.get(m.userId)! : true) }),
   });
-  const ticket = (userId: string, label: TicketIn["label"] = "RESULT_WRONG"): TicketIn => ({
+  const ticket = (userId: string, label: TicketIn["label"] = "RESULT_WRONG", drawAt: string | null = null): TicketIn => ({
     ticketId: `tk-${userId}`,
     userId,
     activityId: "100301",
@@ -62,10 +64,10 @@ function setup(keys: Record<string, string>, opts: { sampleSize?: number } = {})
     ticketText: `用户 ${userId} 在活动 100301 反馈：没到账`,
     claim: "没到账",
     reportedAt: new Date(now).toISOString(),
-    drawAt: null,
+    drawAt,
     drawAwardId: null,
   });
-  return { store, engine, runs, ticket, delivered, advance: (ms: number) => (now += ms), keys };
+  return { store, engine, runs, ticket, delivered, draws, advance: (ms: number) => (now += ms), keys };
 }
 
 const report = (verdict: RcaReport["verdict"], extra: Partial<RcaReport> = {}): RcaReport =>
@@ -201,5 +203,74 @@ describe("IncidentEngine", () => {
     const c = await engine.attach(ticket("u3"));
     expect(c.incidentKey).not.toBe(a.incidentKey);
     expect(store.incidents.size).toBe(2);
+  });
+  describe("没有断点（design §无断点的工单与人工队列）", () => {
+    it("不选代表、不共用结论：对得上抽奖的每人单独排查，各自按自己的结果答复", async () => {
+      const { engine, store, runs, ticket } = setup({ a: "NONE", b: "NONE", c: "NONE" });
+      for (const u of ["a", "b", "c"]) await engine.attach(ticket(u));
+      expect(runs.map((r) => r.rep.userId)).toEqual(["a", "b", "c"]);
+      expect(runs.every((r) => r.solo !== undefined)).toBe(true);
+      const g = (await store.getGroup((await store.getMember("tk-a"))!.incidentKey, "NONE"))!;
+      expect(g.repTicketId).toBeNull();
+      expect((await store.getMember("tk-a"))!.status).toBe("SOLO");
+      expect((await store.getMember("tk-a"))!.runId).toBe("run-1");
+
+      await engine.onRunFinished("run-1", { status: "DONE", report: report("NO_ISSUE", { expectedCode: "QUOTA_LOCK_FALLBACK" }) });
+      await engine.onRunFinished("run-2", { status: "DONE", report: report("INCONCLUSIVE") });
+      await engine.onRunFinished("run-3", { status: "DONE", report: report("ROOT_CAUSE_FOUND") });
+      const a = (await store.getMember("tk-a"))!;
+      expect(a.status).toBe("ANSWERED");
+      expect(a.expectedCode).toBe("QUOTA_LOCK_FALLBACK");
+      expect((await store.getMember("tk-b"))!.status).toBe("MANUAL");
+      const c = (await store.getMember("tk-c"))!;
+      expect(c.status).toBe("MANUAL");
+      expect(c.result).toContain("分歧");
+      // b 拿不准，不连带 a、c
+      expect((await store.getGroup(a.incidentKey, "NONE"))!.conclusion).toBeNull();
+    });
+
+    it("时间窗里没有抽奖记录：不排查、不当代表，请用户在那次抽奖上反馈；带了抽奖时间的照样排查", async () => {
+      const { engine, store, runs, ticket, draws } = setup({ a: "NONE", b: "NONE" });
+      draws.set("a", false);
+      draws.set("b", false);
+      await engine.attach(ticket("a"));
+      await engine.attach(ticket("b", "RESULT_WRONG", "2026-12-07T09:50:00Z"));
+      expect((await store.getMember("tk-a"))!.status).toBe("NEED_DRAW");
+      expect((await store.getMember("tk-b"))!.status).toBe("SOLO");
+      expect(runs.map((r) => r.rep.userId)).toEqual(["b"]);
+    });
+
+    it("每个 incident 每小时单独排查有上限，超出的转人工；过了一小时额度恢复", async () => {
+      const keys = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`u${i}`, "NONE"]));
+      const { engine, store, runs, ticket, advance } = setup(keys, { soloPerHour: 3 });
+      for (const u of ["u0", "u1", "u2", "u3"]) await engine.attach(ticket(u));
+      expect(runs).toHaveLength(3);
+      expect((await store.getMember("tk-u3"))!.status).toBe("MANUAL");
+      advance(61 * 60_000);
+      // 安静超过 30 分钟会开新的 incident；这里只看额度：同一 incident 内重新处理
+      await store.updateMember("tk-u3", { status: "PENDING" });
+      await engine.process((await store.getMember("tk-u3"))!);
+      expect((await store.getMember("tk-u3"))!.status).toBe("SOLO");
+    });
+
+    it("读订单失败不下结论：留在队列里下一轮再试", async () => {
+      const { engine, store, runs, ticket, draws } = setup({ a: "NONE" });
+      draws.set("a", null);
+      await expect(engine.attach(ticket("a"))).rejects.toThrow();
+      expect((await store.getMember("tk-a"))!.status).toBe("PENDING");
+      draws.set("a", true);
+      const r = await engine.verifierTick(5);
+      expect(r.processed).toBe(1);
+      expect(runs).toHaveLength(1);
+    });
+
+    it("单独排查没跑完也只影响他自己", async () => {
+      const { engine, store, ticket } = setup({ a: "NONE", b: STUCK });
+      await engine.attach(ticket("a"));
+      await engine.attach(ticket("b"));
+      await engine.onRunFinished("run-1", { status: "FAILED", report: null });
+      expect((await store.getMember("tk-a"))!.status).toBe("MANUAL");
+      expect((await store.getMember("tk-b"))!.status).toBe("GROUPED");
+    });
   });
 });

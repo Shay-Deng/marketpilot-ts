@@ -15,7 +15,8 @@ import { BurstWatcher, IncidentEngine, MemoryIncidentStore, MemoryTicketCounter,
 //     补发覆盖 100%：F1 卡住的每个人都生成了补发（订单号、奖品号和卡住的那一笔一致）；误补 0
 //     不归并的标签（规则看不懂、无关）挂进 incident 的 0 个
 //     突发告警：第一张工单后 5 分钟内告警
-//     模型排查次数 = 组数（每组一个代表）
+//     模型排查次数 = 有断点的组数（每组一个代表）+ 无断点的人数（逐人单独排查，不共用结论）
+//     无断点、链路正常的人都得到正常答复；时间窗里没有抽奖的人请他在那次抽奖上反馈，不排查
 
 type Cohort = "F1" | "QUOTA" | "BLACKLIST" | "NONE";
 
@@ -39,6 +40,8 @@ export interface MergeEvalOptions {
   blacklist?: number;
   none?: number;
   noise?: number;
+  // 时间窗里一笔抽奖都没有的投诉人（design §无断点的工单与人工队列）
+  noDraw?: number;
 }
 
 export interface MergeSummary {
@@ -53,6 +56,11 @@ export interface MergeSummary {
   burstAlerted: boolean;
   burstLatencyMin: number | null;
   rcaRuns: number;
+  // 有断点的组数 + 无断点单独排查的人数
+  expectedRuns: number;
+  noneAnswered: number;
+  noDraw: number;
+  noDrawAsked: number;
   simulatedMinutes: number;
   passed: boolean;
 }
@@ -147,7 +155,7 @@ export async function runMergeEval(o: MergeEvalOptions = {}): Promise<MergeSumma
     now: () => new Date(now),
     options: { cardWaitMs: 30_000 },
     startRca: async (r) => {
-      const runId = `merge_${r.groupKey.replace(/[^A-Za-z0-9]/g, "_")}_${r.attempt}`;
+      const runId = r.solo ? `merge_solo_${r.rep.ticketId}` : `merge_${r.groupKey.replace(/[^A-Za-z0-9]/g, "_")}_${r.attempt}`;
       runIds.set(runId, r);
       pendingRuns.push(r);
       return runId;
@@ -198,6 +206,10 @@ export async function runMergeEval(o: MergeEvalOptions = {}): Promise<MergeSumma
   f1.forEach((c, i) => subs.push({ at: start + Math.floor((i / f1.length) * 5 * MIN), userId: c.userId, content: c.content, drawAt: c.drawAt, drawAwardId: c.drawAwardId, noise: false }));
   others.forEach((c, i) => subs.push({ at: start + Math.floor((i / others.length) * 10 * MIN), userId: c.userId, content: c.content, drawAt: c.drawAt, drawAwardId: c.drawAwardId, noise: false }));
   const noiseN = o.noise ?? 15;
+  // 没抽过奖就来问"没到账"的：用户号在仿真底座里没有任何订单
+  const noDrawN = o.noDraw ?? 3;
+  const noDrawUsers = Array.from({ length: noDrawN }, (_, i) => `nd${String(i + 1).padStart(4, "0")}`);
+  noDrawUsers.forEach((u, i) => subs.push({ at: start + Math.floor(((i + 0.5) / noDrawN) * 10 * MIN), userId: u, content: "昨天抽中的奖品一直没到账", drawAt: null, drawAwardId: null, noise: false }));
   for (let i = 0; i < noiseN; i++) subs.push({ at: start + Math.floor((i / noiseN) * 10 * MIN), userId: `x${String(i + 1).padStart(4, "0")}`, content: NOISE[i % NOISE.length]!, drawAt: null, drawAwardId: null, noise: true });
   subs.sort((a, b) => a.at - b.at);
 
@@ -234,7 +246,7 @@ export async function runMergeEval(o: MergeEvalOptions = {}): Promise<MergeSumma
     }
     await engine.verifierTick(5);
     if (now % MIN === 0) await burst.tick(now);
-    const open = [...store.members.values()].some((m) => ["PENDING", "GROUPED", "VERIFY"].includes(m.status));
+    const open = [...store.members.values()].some((m) => ["PENDING", "GROUPED", "SOLO", "VERIFY"].includes(m.status));
     if (si >= subs.length && !open && pendingRuns.length === 0 && tick % 60 === 0) break;
   }
   await engine.flushCards(true);
@@ -276,10 +288,19 @@ export async function runMergeEval(o: MergeEvalOptions = {}): Promise<MergeSumma
     members: [...store.members.values()].filter((m) => m.groupKey === g.groupKey).length,
   }));
   const f1Count = cohorts.F1;
+  const noneMembers = complaints.filter((c) => c.cohort === "NONE").map((c) => groupOfUser.get(c.userId));
+  const noneAnswered = noneMembers.filter((m) => m?.status === "ANSWERED").length;
+  for (const c of complaints.filter((x) => x.cohort === "NONE")) {
+    const m = groupOfUser.get(c.userId);
+    if (m?.status !== "ANSWERED") errors.push(`${c.userId}（NONE）单独排查后是 ${m?.status ?? "无"}：${m?.result ?? ""}`);
+  }
+  const noDrawAsked = noDrawUsers.filter((u) => groupOfUser.get(u)?.status === "NEED_DRAW").length;
+  for (const u of noDrawUsers) if (groupOfUser.get(u)?.status !== "NEED_DRAW") errors.push(`${u}（没抽过奖）是 ${groupOfUser.get(u)?.status ?? "无"}，应该请他在那次抽奖上反馈`);
+  const expectedRuns = groups.filter((g) => g.kind !== "NONE").length + cohorts.NONE;
   const groupingAccuracy = complaints.length ? correct / complaints.length : 0;
   const reissueCoverage = f1Count ? covered / f1Count : 0;
   const burstLatencyMin = alertAt === null ? null : (alertAt - start) / MIN;
-  const groupingErrorsOnly = errors.filter((e) => !e.includes("没有生成补发"));
+  const groupingErrorsOnly = errors.filter((e) => !e.includes("没有生成补发") && !e.includes("单独排查后") && !e.includes("没抽过奖"));
   const passed =
     complaints.length > 200 &&
     groupingErrorsOnly.length === 0 &&
@@ -289,7 +310,9 @@ export async function runMergeEval(o: MergeEvalOptions = {}): Promise<MergeSumma
     noiseMerged === 0 &&
     burstLatencyMin !== null &&
     burstLatencyMin <= 5 &&
-    rcaRuns === groups.length;
+    noneAnswered === cohorts.NONE &&
+    noDrawAsked === noDrawN &&
+    rcaRuns === expectedRuns;
   return {
     complainers: complaints.length,
     cohorts,
@@ -302,6 +325,10 @@ export async function runMergeEval(o: MergeEvalOptions = {}): Promise<MergeSumma
     burstAlerted: alertAt !== null,
     burstLatencyMin,
     rcaRuns,
+    expectedRuns,
+    noneAnswered,
+    noDraw: noDrawN,
+    noDrawAsked,
     simulatedMinutes: Math.round((now - start) / MIN),
     passed,
   };
