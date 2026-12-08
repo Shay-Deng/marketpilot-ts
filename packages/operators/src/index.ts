@@ -12,3 +12,4 @@ export * from "./draft-repair.js";
 export * from "./cost-distribution.js";
 export * from "./raffle-armory.js";
 export * from "./ticket-burst.js";
+export * from "./draw-distribution.js";
