@@ -1,17 +1,33 @@
 import type { RunEventDraft } from "@marketpilot/contracts";
-import type { ModelGateway, ToolCallRecord } from "@marketpilot/harness";
-import { type Context, type Span, SpanStatusCode, trace } from "@opentelemetry/api";
-import { tracer } from "./telemetry.js";
+import type { ModelGateway, ModelUsage, ToolCallRecord } from "@marketpilot/harness";
+import { type Attributes, type Context, type Span, SpanStatusCode, trace } from "@opentelemetry/api";
+import { observationType, tracer } from "./telemetry.js";
 
 // 一个 run 的 span 树：run span → 节点 span → 模型 / 工具 span。
 // 节点 span 由业务事件 step.started 切换（图结构改了也不用改这里）；每个 run 一个实例，不用模块级可变状态
+// Langfuse 字段（design.md §Trace 结构）：每个 span 带 trace 级字段；模型调用记模型、token、成本和结构化输出，
+// 不记 prompt 原文（完整输入靠上下文快照重放，不发到第三方）
+
+// 模型输出进 trace 的上限：结构化字段一般几百字，超了截断
+const OUTPUT_MAX_CHARS = 4000;
+
+export interface RunTracingOptions {
+  // trace 级字段，挂到这个 run 下的每个 span 上
+  traceAttrs?: Attributes;
+  // 按 token 算这次调用花了多少美元（和模型账本同一张价目表）
+  priceOf?: (u: ModelUsage) => number;
+}
 
 export class RunTracing {
   private readonly runCtx: Context;
+  private readonly traceAttrs: Attributes;
+  private readonly priceOf: ((u: ModelUsage) => number) | undefined;
   private node: { span: Span; ctx: Context } | null = null;
 
-  constructor(runCtx: Context) {
+  constructor(runCtx: Context, opts: RunTracingOptions = {}) {
     this.runCtx = runCtx;
+    this.traceAttrs = opts.traceAttrs ?? {};
+    this.priceOf = opts.priceOf;
   }
 
   private current(): Context {
@@ -23,7 +39,11 @@ export class RunTracing {
     return async (e) => {
       if (e.type === "step.started") {
         this.endNode();
-        const span = tracer().startSpan(`node.${e.payload.step}`, { attributes: { "rca.step": e.payload.step, "rca.title": e.payload.title } }, this.runCtx);
+        const span = tracer().startSpan(
+          `node.${e.payload.step}`,
+          { attributes: { ...this.traceAttrs, ...observationType("chain"), "rca.step": e.payload.step, "rca.title": e.payload.title } },
+          this.runCtx,
+        );
         this.node = { span, ctx: trace.setSpan(this.runCtx, span) };
       }
       await emit(e);
@@ -42,11 +62,24 @@ export class RunTracing {
       `tool.${r.tool}`,
       {
         startTime: end - r.durationMs,
-        attributes: { "tool.name": r.tool, "tool.step_id": r.stepId, "tool.ok": r.ok, "tool.cached": r.cached, "tool.evidence_count": r.evidenceIds.length, ...(r.errorCode ? { "tool.error_code": r.errorCode } : {}) },
+        attributes: {
+          ...this.traceAttrs,
+          ...observationType("tool"),
+          "tool.name": r.tool,
+          "tool.step_id": r.stepId,
+          "tool.ok": r.ok,
+          "tool.cached": r.cached,
+          "tool.evidence_count": r.evidenceIds.length,
+          ...(r.evidenceIds.length ? { "tool.evidence_ids": r.evidenceIds } : {}),
+          ...(r.errorCode ? { "tool.error_code": r.errorCode } : {}),
+        },
       },
       this.current(),
     );
-    if (!r.ok) span.setStatus({ code: SpanStatusCode.ERROR, message: r.errorCode ?? "error" });
+    if (!r.ok) {
+      span.setAttribute("langfuse.observation.level", "ERROR");
+      span.setStatus({ code: SpanStatusCode.ERROR, message: r.errorCode ?? "error" });
+    }
     span.end(end);
   }
 
@@ -54,12 +87,26 @@ export class RunTracing {
   wrapModel(model: ModelGateway): ModelGateway {
     return {
       call: async (req) => {
-        const span = tracer().startSpan(`model.${req.purpose}`, { attributes: { "gen_ai.operation.name": req.purpose } }, this.current());
+        const span = tracer().startSpan(
+          `model.${req.purpose}`,
+          { attributes: { ...this.traceAttrs, ...observationType("generation"), "gen_ai.operation.name": req.purpose, "gen_ai.tool.name": req.fn.name } },
+          this.current(),
+        );
         try {
           const res = await model.call(req);
-          span.setAttributes({ "gen_ai.request.model": res.model, "gen_ai.usage.input_tokens": res.usage.promptTokens, "gen_ai.usage.output_tokens": res.usage.completionTokens, "model.fallback": res.fallback });
+          const usage = { input: res.usage.promptTokens, output: res.usage.completionTokens };
+          span.setAttributes({
+            "gen_ai.request.model": res.model,
+            "gen_ai.usage.input_tokens": usage.input,
+            "gen_ai.usage.output_tokens": usage.output,
+            "langfuse.observation.usage_details": JSON.stringify(usage),
+            "langfuse.observation.output": truncate(JSON.stringify(res.args)),
+            "model.fallback": res.fallback,
+            ...(this.priceOf ? { "langfuse.observation.cost_details": JSON.stringify({ total: this.priceOf(res.usage) }) } : {}),
+          });
           return res;
         } catch (err) {
+          span.setAttribute("langfuse.observation.level", "ERROR");
           span.setStatus({ code: SpanStatusCode.ERROR, message: err instanceof Error ? err.message : String(err) });
           throw err;
         } finally {
@@ -68,4 +115,9 @@ export class RunTracing {
       },
     };
   }
+}
+
+function truncate(s: string | undefined): string {
+  if (!s) return "";
+  return s.length > OUTPUT_MAX_CHARS ? `${s.slice(0, OUTPUT_MAX_CHARS)}…（已截断）` : s;
 }

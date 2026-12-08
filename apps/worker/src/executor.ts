@@ -2,7 +2,7 @@ import { compileCopilotGraph, runCopilot } from "@marketpilot/agents-copilot";
 import { runFaq } from "@marketpilot/rules-qa";
 import { compileRcaGraph, type RcaDeps, runRca } from "@marketpilot/agents-rca";
 import { type CopilotConfigPort, CopilotRunInput, type KnowledgePort, type MarketingCommandPort, type MarketingReadPort, type RunEventDraft } from "@marketpilot/contracts";
-import { type BreakerRegistry, createKnowledgeTool, createReadPortTools, type ModelGateway, ToolRegistry } from "@marketpilot/harness";
+import { type BreakerRegistry, createKnowledgeTool, createReadPortTools, type ModelGateway, type ModelUsage, ToolRegistry } from "@marketpilot/harness";
 import type { Ontology } from "@marketpilot/operators";
 import { context } from "@opentelemetry/api";
 import type pg from "pg";
@@ -14,7 +14,7 @@ import { AuditLog, PgEvidenceStore, PgInvocationLog, PgResultStore } from "./db/
 import { createFencedSaver, FencedError } from "./fenced-checkpointer.js";
 import { DEFAULT_LEASE, LeaseKeeper, type LeaseOptions } from "./lease.js";
 import { RunTracing } from "./run-tracing.js";
-import { contextFromTraceparent, traceIdFromTraceparent, withSpan } from "./telemetry.js";
+import { contextFromTraceparent, langfuseTraceAttrs, observationType, traceIdFromTraceparent, withSpan } from "./telemetry.js";
 
 // 执行一个 run（design.md §执行状态机、§断点恢复、§取消）：
 // 抢租约 → 用 fence 保护的 checkpointer 跑图（已有 checkpoint 就从断点继续）→ 受 fence 保护地收尾
@@ -25,6 +25,8 @@ export interface ExecutorDeps {
   ontology: Ontology;
   breakers: BreakerRegistry;
   modelFor: (run: RunRow) => ModelGateway;
+  // 按 token 算一次模型调用的美元成本，写进 trace（和模型账本同一张价目表）；不传就不记成本
+  priceOf?: (u: ModelUsage) => number;
   // 按 run 选读端口：仿真数据集或真实底座；reportedAt 是数据集的"当前时刻"
   portFor: (run: RunRow) => Promise<{ port: MarketingReadPort; reportedAt?: string }>;
   // Copilot 的配置读端口和命令端口；没配置真实底座时为空，Copilot run 直接失败
@@ -65,7 +67,7 @@ export async function executeRun(d: ExecutorDeps, runId: string, opts: ExecOptio
     const traceparent = opts.traceparent ?? run.traceparent ?? undefined;
     const store = { runId, worker: d.owner, ...(traceparent ? { traceId: traceIdFromTraceparent(traceparent)! } : {}) };
     return await runContext.run(store, () =>
-      withSpan(`${run.agent}.run`, { "run.id": runId, "run.fence": keeper.lease.fence, "run.attempt": run.attempts, "worker.id": d.owner }, () => execute(d, runs, keeper, run, opts), contextFromTraceparent(traceparent)),
+      withSpan(`${run.agent}.run`, { ...langfuseTraceAttrs(run.agent, runId), ...observationType("agent"), "run.id": runId, "run.fence": keeper.lease.fence, "run.attempt": run.attempts, "worker.id": d.owner }, () => execute(d, runs, keeper, run, opts), contextFromTraceparent(traceparent)),
     );
   } finally {
     keeper.stop();
@@ -76,7 +78,7 @@ async function execute(d: ExecutorDeps, runs: RunRepo, keeper: LeaseKeeper, run:
   const log = d.log ?? ctxLog;
   const lease = keeper.lease;
   const runId = run.runId;
-  const tracing = new RunTracing(context.active());
+  const tracing = new RunTracing(context.active(), { traceAttrs: langfuseTraceAttrs(run.agent, runId), ...(d.priceOf ? { priceOf: d.priceOf } : {}) });
   const coalescer = new CoalescingEmitter(d.sink ?? (async (e) => void (await runs.appendEvent(e))), d.deltaFlushMs ?? 1000);
   const emit = tracing.wrapEmit(coalescer.emit);
   const audit = new AuditLog(d.pool);

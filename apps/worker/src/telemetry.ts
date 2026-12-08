@@ -1,4 +1,4 @@
-import { type Context, context, propagation, ROOT_CONTEXT, type Span, SpanStatusCode, trace } from "@opentelemetry/api";
+import { type Attributes, type Context, context, propagation, ROOT_CONTEXT, type Span, SpanStatusCode, trace } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { W3CTraceContextPropagator } from "@opentelemetry/core";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
@@ -22,7 +22,8 @@ function defaultExporter(env: Record<string, string | undefined>): SpanExporter 
     const base = (env["LANGFUSE_BASE_URL"] ?? "https://cloud.langfuse.com").replace(/\/+$/, "");
     return new OTLPTraceExporter({
       url: `${base}/api/public/otel/v1/traces`,
-      headers: { Authorization: `Basic ${Buffer.from(`${pk}:${sk}`).toString("base64")}` },
+      // x-langfuse-ingestion-version=4：Langfuse 文档要求直连 OTLP 带上，否则入库可能延迟到 10 分钟
+      headers: { Authorization: `Basic ${Buffer.from(`${pk}:${sk}`).toString("base64")}`, "x-langfuse-ingestion-version": "4" },
     });
   }
   if (env["OTEL_CONSOLE"] === "1") return new ConsoleSpanExporter();
@@ -41,6 +42,22 @@ export function initTelemetry(serviceName: string, opts: { exporter?: SpanExport
   });
   trace.setGlobalTracerProvider(provider);
   return { provider, shutdown: () => provider.shutdown() };
+}
+
+// Langfuse 的 trace 级字段（名字、标签、runId）：文档要求每个 span 都带，按它过滤才可靠。
+// 只放这几个标识，不放工单原文；userId 等业务字段不进 trace 级
+export function langfuseTraceAttrs(agent: string, runId?: string): Record<string, string | string[]> {
+  return {
+    "langfuse.trace.name": `${agent}.run`,
+    "langfuse.trace.tags": [agent],
+    ...(runId ? { "langfuse.trace.metadata.run_id": runId } : {}),
+  };
+}
+
+// 按 span 类型挂 Langfuse 的观测类型：run → agent，节点 → chain，模型调用 → generation，工具调用 → tool
+export type ObservationType = "agent" | "chain" | "generation" | "tool" | "span";
+export function observationType(t: ObservationType): Record<string, string> {
+  return { "langfuse.observation.type": t };
 }
 
 export function tracer() {
@@ -62,7 +79,7 @@ export function traceIdFromTraceparent(traceparent: string | undefined | null): 
 }
 
 // 在一个 span 里执行；异常记到 span 上再抛出
-export async function withSpan<T>(name: string, attrs: Record<string, string | number | boolean>, fn: (span: Span) => Promise<T>, parent?: Context): Promise<T> {
+export async function withSpan<T>(name: string, attrs: Attributes, fn: (span: Span) => Promise<T>, parent?: Context): Promise<T> {
   const ctx = parent ?? context.active();
   return tracer().startActiveSpan(name, { attributes: attrs }, ctx, async (span) => {
     try {

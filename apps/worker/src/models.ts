@@ -31,8 +31,12 @@ export class ModelLedger {
     return new ModelLedger(pool, { inputPer1k: num("MODEL_PRICE_INPUT_PER_1K") ?? 0, outputPer1k: num("MODEL_PRICE_OUTPUT_PER_1K") ?? 0 }, num("DAILY_MODEL_BUDGET_USD"));
   }
 
+  // 一次调用的美元成本（trace 里的成本也用它算）
+  cost = (u: { promptTokens: number; completionTokens: number }): number =>
+    (u.promptTokens / 1000) * this.price.inputPer1k + (u.completionTokens / 1000) * this.price.outputPer1k;
+
   async record(runId: string | null, u: { model: string; purpose: string; promptTokens: number; completionTokens: number }): Promise<void> {
-    const cost = (u.promptTokens / 1000) * this.price.inputPer1k + (u.completionTokens / 1000) * this.price.outputPer1k;
+    const cost = this.cost(u);
     this.spent += cost;
     await this.pool.query("INSERT INTO model_usage (run_id, model, purpose, prompt_tokens, completion_tokens, cost_usd) VALUES ($1,$2,$3,$4,$5,$6)", [
       runId,

@@ -17,6 +17,7 @@ import {
   RunQueue,
   RunRepo,
   TicketRepo,
+  langfuseTraceAttrs,
   withSpan,
 } from "@marketpilot/worker";
 import Fastify, {
@@ -285,14 +286,15 @@ export function buildApp(d: GatewayDeps): FastifyInstance {
         : undefined;
     return withSpan(
       "POST /runs",
-      { "http.method": "POST", "http.route": "/runs" },
+      // 网关这个 span 是整条 trace 的根：带上 Langfuse 的 trace 名和标签，否则 trace 名会显示成 "POST /runs"
+      { ...langfuseTraceAttrs(body.data.agent), "http.method": "POST", "http.route": "/runs" },
       async (span) => {
         const traceparent = injectTraceparent();
         const { run, deduplicated } = await runs.create(body.data, {
           createdBy: req.ip,
           ...(traceparent ? { traceparent } : {}),
         });
-        span.setAttribute("run.id", run.runId);
+        span.setAttributes({ "run.id": run.runId, "langfuse.trace.metadata.run_id": run.runId });
         if (!deduplicated) {
           await queue.enqueue(run.runId, traceparent);
           await runs.markEnqueued(run.runId);

@@ -82,6 +82,7 @@ const deps: ExecutorDeps = {
   ontology,
   breakers: new BreakerRegistry(),
   modelFor: (run) => models.modelFor(run.runId, run.agent),
+  priceOf: ledger.cost,
   copilotFor: () => copilotPorts,
   ...(knowledge ? { knowledge: { port: knowledge.port, rcaTool: env["KB_RCA_TOOL"] !== "off", refreshRules: (id: string) => knowledge.refreshRules(id) } } : {}),
   portFor: async (run) => {
