@@ -2174,3 +2174,24 @@ node scripts/accept-knowledge.mjs https://marketpilotai.top/api "$STAFF"
 
 ### 和设计的偏离
 - 设计写"用历史工单构造问答对"。系统里没有真实历史工单，34 条是按四类场景手写的（规则 10、故障码 11、表结构 5、底座错误码和代码方法 8），标准答案是段落的稳定标识。没有值班确认这一步。
+
+## 线上 Trace 接入 Langfuse（2026-12-08）
+
+### 为什么做
+- 外部点评提到"生产四要素"（评测、可观测、部署、安全）。核对后发现评测、部署、安全都有，可观测的 Agent 侧缺一块：代码里早有 OTel span 树和 Langfuse 导出，但线上 `.env` 没配导出器，生产环境实际看不到 trace。用户选 Langfuse Cloud（日本区，离香港服务器最近，免费档）。
+
+### 做了什么
+- `telemetry.ts`：Langfuse 导出带 `x-langfuse-ingestion-version: 4`（官方文档要求，不带可能延迟 10 分钟入库）；新增 `langfuseTraceAttrs`、`observationType`。
+- `run-tracing.ts`：run → `agent`、节点 → `chain`、模型调用 → `generation`、工具调用 → `tool`。每个 span 都带 trace 级字段（`langfuse.trace.name` = `rca.run` 等、标签、`run_id`），网关的根 span `POST /runs` 也带，否则 trace 名显示成 "POST /runs"。
+- 模型调用记：模型名、输入 / 输出 token（`usage_details`）、成本（`cost_details`，和模型账本同一张价目表，`ModelLedger.cost`）、模型的结构化输出（截断到 4000 字）。工具调用记 evidenceId，失败标 ERROR。
+- 新增 `apps/worker/test/run-tracing.test.ts`。
+- 服务器 `.env` 加了 `LANGFUSE_PUBLIC_KEY / SECRET_KEY / BASE_URL`：用户在本机弹窗里输入，先用 key 调 Langfuse API 验证通过再写入，key 没有经过聊天和仓库。
+
+### 和设计的偏离（原因）
+- design.md §Trace 结构的模型调用 span 还要求"prompt 模板版本、缓存命中 token、首 token 时延、结束原因、上下文快照引用"，工具调用要求"脱敏参数、结果大小、是否截断、重试次数、熔断状态"。这次只补了 Langfuse 展示需要的映射，这些字段仍未记录（模型网关的返回里没有，要改 harness 接口），留作后续。
+- 不记 prompt 原文：工单原文是演示访客输入的，不发第三方；完整输入按设计靠上下文快照重放。只发模型的结构化输出（design.md §746"结构化字段能进 trace"）。
+
+### 验收
+- `pnpm test`、`pnpm lint`、`pnpm typecheck` 通过；gateway 集成测试 8/8。
+- 线上跑一次 F5（`ONLY=F5 node scripts/accept-real-base.mjs https://marketpilotai.top/api <员工码> 1`）：ROOT_CAUSE_FOUND，12.6s。Langfuse 收到 1 条 trace、29 个观测：网关根 span 1、agent 1、节点 10、generation 5、tool 12；generation 带 token（如 4412 / 399）和成本。
+- 在 Langfuse 控制台 Tracing 页能看到 `rca.run`，展开就是 run → 节点 → 模型 / 工具调用。
