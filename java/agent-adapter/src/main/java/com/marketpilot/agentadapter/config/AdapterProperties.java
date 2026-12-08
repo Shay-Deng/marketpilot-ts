@@ -13,7 +13,9 @@ public record AdapterProperties(
         int maxRows,
         HealthGate healthGate,
         Inject inject,
-        Copilot copilot) {
+        Copilot copilot,
+        // 允许自动补发的奖品类型（award_key）：底座发放时用"中奖记录 create → completed"条件更新去重的类型
+        java.util.List<String> reissueAwardKeys) {
 
     public record Base(String jdbcPrefix, String roUser, String roPassword, int dbCount, int tbCount, String zone, String esUrl, String sendAwardQueue, String logPath, String logZone) {}
 

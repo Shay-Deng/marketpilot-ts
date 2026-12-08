@@ -22,7 +22,9 @@ import org.springframework.stereotype.Service;
 // 执行顺序：白名单 → 参数 → 幂等表（重放直接返回第一次的结果）→ 前置检查（只读）→ 验票 → 健康门禁 → 落幂等行 + 票据作废 → 执行 → 回读核对
 // 只有真正执行了的命令才占幂等键；被拒绝、试执行、已到账这些结果只写审计表，否则一个错误请求就能占住键、挡掉之后合法的审批
 // 唯一开放的写命令：REISSUE_AWARD（补发奖品）。执行方式是往底座已有的发奖队列投一条与底座格式相同的消息，
-// 由底座自己的发奖消费者调用已有的 AwardService 发奖——不绕过底座的状态机，底座"中奖记录 create → completed"的条件更新保证不会重复发
+// 由底座自己的发奖消费者调用已有的 AwardService 发奖——不绕过底座的状态机，底座"中奖记录 create → completed"的条件更新保证不会重复发。
+// 同一笔奖品可能同时有三条消息：积压的原消息、底座补偿任务重发的消息、这里的补发消息。所以只放行底座发放本身幂等的奖品类型
+// （agent.reissue-award-keys），其余类型重复投递会重复发放，前置检查直接拒绝、转人工
 @Service
 public class CommandService {
     private static final Logger log = LoggerFactory.getLogger(CommandService.class);
@@ -55,11 +57,20 @@ public class CommandService {
     // status 与 contracts 的 CommandStatus 一致：ACCEPTED / DONE / ALREADY_DONE / REJECTED / FAILED
     public record Result(String status, String idempotencyKey, String message, Map<String, Object> detail) {}
 
+    // 奖品类型不能自动补发的原因；能补发返回 null。纯函数，单测直接测
+    static String reissueBlockReason(String awardKey, List<String> allowed) {
+        if (awardKey == null) return "奖品配置里找不到这个奖品，不补发";
+        if (allowed == null || !allowed.contains(awardKey)) {
+            return "奖品类型 " + awardKey + " 的发放不幂等（底座每收到一条发奖消息就发一次、也不回写到账状态），"
+                    + "补发可能和底座的补偿任务重复发放，不能自动补发，请人工核实后处理";
+        }
+        return null;
+    }
+
     public Result execute(Command c) {
         // Copilot 的配置命令单独处理（plan-phase2.md M11），补发的流程不变
         if (ConfigCommandService.TYPES.contains(c.type())) return config.execute(c);
-        // 风险名单的增删（plan-phase2.md M16、D5）
-        if (!REISSUE_AWARD.equals(c.type())) throw ApiException.invalid("命令 " + c.type() + " 不在白名单里（当前开放 REISSUE_AWARD、Copilot 的配置命令和风险名单命令）");
+        if (!REISSUE_AWARD.equals(c.type())) throw ApiException.invalid("命令 " + c.type() + " 不在白名单里（当前开放 REISSUE_AWARD 和 Copilot 的配置命令）");
         Map<String, String> p = c.payload();
         for (String f : List.of("userId", "activityId", "orderId", "awardId")) {
             if (p == null || p.get(f) == null || p.get(f).isBlank()) throw ApiException.invalid("payload 缺少 " + f);
@@ -89,6 +100,11 @@ public class CommandService {
         if ("completed".equals(r.get("award_state"))) {
             return done(c, hash, "ALREADY_DONE", "该奖品已经到账，无需补发", Map.of("awardState", "completed"));
         }
+        // 只补发底座发放幂等的奖品类型：重复消息会被条件更新挡掉；别的类型重复投递就是重复发放
+        List<String> keys = base.config().queryForList("select award_key from award where award_id = ?", String.class, Integer.parseInt(p.get("awardId")));
+        String awardKey = keys.isEmpty() ? null : keys.get(0);
+        String notReissuable = reissueBlockReason(awardKey, props.reissueAwardKeys());
+        if (notReissuable != null) return reject(c, hash, notReissuable);
         // 风控状态优先（设计 §结论冲突时听谁的）：待复核、被驳回的一律不补
         List<String> hold = own.jdbc().queryForList(
                 "select status from agent_award_hold where order_id = ? and award_id = ?", String.class, p.get("orderId"), Integer.parseInt(p.get("awardId")));

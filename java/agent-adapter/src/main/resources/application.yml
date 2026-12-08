@@ -73,6 +73,11 @@ agent:
     # 只统计发放后会回写 award_state=completed 的奖品类型。底座的 openai_use_count 发放成功也不回写状态、
     # openai_model 没有发放实现，把它们算进来成功率永远上不去
     award-keys: user_credit_random
+  # 允许自动补发的奖品类型。补发和底座自己的补偿任务（xxl-job 重发任务表里没发出去的消息）、积压在队列里的原消息
+  # 可能同时到达发奖消费者，所以只放行底座发放本身幂等的类型：user_credit_random 在一个事务里加积分 +
+  # 条件更新中奖记录 create → completed，更新 0 行就整个回滚，重复消息不会重复加积分。
+  # openai_use_count 每收到一条消息就调一次外部接口、也不回写状态，重复投递会重复发放，只能人工核实后处理
+  reissue-award-keys: user_credit_random
   # Copilot 的配置命令（plan-phase2.md M11、D1）：用只能写配置表的受限账号，不复用注入器的账号
   copilot:
     write-user: ${BASE_MYSQL_CONFIG_USER:agent_cfg}
