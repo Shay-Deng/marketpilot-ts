@@ -2101,7 +2101,7 @@ node scripts/accept-knowledge.mjs https://marketpilotai.top/api "$STAFF"
 ### 和设计的偏离（原因）
 - **DCC 开关需要预置**：原版 `DCCValueBeanFactory` 第一次启动时节点不存在，会用 Curator 的默认数据（客户端 IP）创建节点；第二次启动读到的值是 IP，不等于 close，限流就被当成打开了。不改底座代码，所以用 `zk-init` 在底座启动前把两个开关写成 close。
 - **Hystrix 实际不生效**：底座只引了 hystrix-javanica，没有配切面（没有 `HystrixCommandAspect`），`@HystrixCommand` 不起作用。线上 7761 次抽奖、0 次降级。图上去掉 Hystrix，服务治理只写真正生效的（DCC 降级开关、限流）；面试口径如实说，并说明换成 Sentinel / Resilience4j 的思路。
-- **xxl-job 用原版种子配置**：`updateAwardStockJob` 在原版种子里是停用的，保持原样；控制台不对公网开放（能远程触发任务、改 GLUE 代码），只在容器网络内。
+- **xxl-job 控制台**不对公网开放（能远程触发任务、改 GLUE 代码），只在容器网络内。奖品库存回写任务后来改为启用，见下方「补充（2026-12-08）」。
 - **OpenAI 额度奖品不补发**：之前补发对所有奖品类型都放行，现在按上面的白名单拒绝。设计里补发的前提本来就是"底座侧幂等"，这是把前提落到代码里，不算改设计。
 
 ### 测试
@@ -2129,3 +2129,19 @@ node scripts/accept-knowledge.mjs https://marketpilotai.top/api "$STAFF"
   - `accept-prod.sh`：就绪、401、租约接管（fence 1 → 3）、工具不重复执行、SSE 连续，全部通过；
   - `raffle-smoke`：抽奖、反馈自动答复、同一次抽奖去重，全部通过；
   - Dubbo 服务已注册到 Nacos，xxl-job 执行器 1 个在线，三个启用的任务都在调度，Prometheus 能查到执行次数。
+
+### 补充（2026-12-08，用户审图后提的 6 条）
+- **奖品库存回写改为启用**：原版种子里 `updateAwardStockJob` 是停用的，奖品库存只扣 Redis、永远不写回数据库。RCA 的 S5 阶段统计按"库存检查失败、但数据库还有剩余"判异常，奖品自然卖完以后每个没抽到的人都会被算成异常。故障注入器补库存时本来就在清这个任务消费的队列，说明设计假定它在跑。
+  - `base-ops-init` 每次确保它是启用的（`trigger_status=1`）；本机和线上都开了，四个任务每 5 秒一次。
+  - 架构图和 Grafana 面板写成「奖品 / SKU 库存回写」。
+- **注入器补库存漏删延迟队列**（agent-adapter `InjectService.refillStock`）：底座用 Redisson 延迟队列（3 秒）投递回写流水，没到期的放在 `redisson_delay_queue:{队列名}`。原来只删回写队列，补满后这些流水才转进来，回写任务会把数据库扣得比 Redis 少，S5 的"Redis 剩余 ≤ 数据库剩余"就会误报。现在三个 key 一起删。线上和本机奖品 101 的回写队列都比"数据库 − Redis"多出十几条，开启回写前先用 `inject/reset` 补满清掉。
+- **删掉「紧急程度」算子**（`packages/operators/src/urgency.ts` 和单测）：它是给风控研判用的，从来没接进流程，风控下架后没有用处。突发检测和 HyperLogLog 在工单分诊里真实在用，图上改名为「工单突发检测」「HyperLogLog 投诉人数去重」。design.md 文末的风控附录保留原文，不改。
+- **架构图**：「策略 strategy」框加灰色小标「本地配置缓存（压测版）」，把简历项目一和图连起来；Nacos 框写明调用方是其他业务系统、演示环境只验证注册；底部说明和 README「两个环境」表写明 8.3 万那组用两台机器和各自分工。
+- **Nacos 内存上限 640m → 768m**：线上跑一遍工单突发验收（卡住 60 人、归并、排查、补发）期间，每 2 秒采样 `docker stats`，Nacos 峰值 524m（上限的 82%），整机可用内存最低 2288m，没有 OOM、没有容器重启。
+- **简历文档**：删掉"为什么没有 CDN、API 网关、双机房、预发"一问（用户：简历里不写）；改了两个环境的机器口径、xxl-job（奖品库存回写已开启）、Nacos 调用方；新增"风控砍了，突发检测和 HyperLogLog 还在干什么"一问。
+- 验收：
+  - 本机：`regress.sh quick` 全部通过；agent-adapter Java 单测 26 条通过；启用奖品回写后真实底座 F1～F7 一轮全部正确（F1 补发 DONE、重复批准 ALREADY_DONE）；跑完后 8 个奖品数据库剩余、Redis 剩余一致，回写队列和延迟队列都清空。
+  - 线上（部署版本 `1ced3da`，只重建 agent-adapter，重建 Nacos 换内存上限；gateway / worker 镜像没重建，删掉的紧急程度算子本来就没被引用）：
+    - 先用 `inject/reset` 补满库存（101:9846、102:92、103:95、104:94、107:92 → 配置数量），再启用奖品回写；四个任务都在调度，奖品回写 3 分钟 13 次，全部返回 200；
+    - `accept-tickets`（顺带采内存峰值）：分诊 12/12、卡住 60 人 1.8 分钟告警、代表排查 1 次、补发 50/50，全部通过；
+    - `raffle-smoke` 通过，抽中随机积分后 Redis 和数据库剩余都是 9999，回写正常。
