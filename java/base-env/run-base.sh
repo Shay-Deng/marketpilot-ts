@@ -19,6 +19,11 @@ RABBIT="${BASE_RABBITMQ_ADDR:-$HOST}"
 ES="${BASE_ES_ADDR:-$HOST:9200}"
 STUB="${BASE_STUB_URL:-http://$HOST:8091}"
 XXL="${BASE_XXL_URL:-http://$HOST:9090/xxl-job-admin}"
+# 底座原版的分布式组件（java/base-env/docker-compose.yml 都有）：Zookeeper 管 DCC 动态开关，Nacos 是 Dubbo 注册中心
+ZK="${BASE_ZK_ADDR:-$HOST:2181}"
+NACOS="${BASE_NACOS_ADDR:-$HOST:8848}"
+# xxl-job 执行器的注册地址；不设就由底座自动取本机 IP
+XXL_EXEC_ADDR="${BASE_XXL_EXECUTOR_ADDR:-}"
 DBPW="${BASE_MYSQL_ROOT_PASSWORD:-123456}"
 Q='useUnicode=true&characterEncoding=utf8&autoReconnect=true&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true'
 exec java --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED --add-opens java.base/java.math=ALL-UNNAMED \
@@ -33,7 +38,8 @@ exec java --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java
   "-Dmini-db-router.jdbc.datasource.db01.password=$DBPW" \
   "-Dmini-db-router.jdbc.datasource.db02.password=$DBPW" \
   "-Dredis.sdk.config.host=$REDIS_HOST" "-Dredis.sdk.config.port=$REDIS_PORT" \
-  -Ddubbo.registry.address=N/A \
-  "-Dxxl.job.admin.addresses=$XXL" \
+  -Dzookeeper.sdk.config.enable=true "-Dzookeeper.sdk.config.connect-string=$ZK" \
+  "-Ddubbo.registry.address=nacos://$NACOS" \
+  "-Dxxl.job.admin.addresses=$XXL" "-Dxxl.job.executor.address=$XXL_EXEC_ADDR" \
   "-Dgateway.config.apiHost=$STUB" \
   -jar "$JAR"

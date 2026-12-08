@@ -87,6 +87,36 @@ services:
     restart: unless-stopped
     <<: *base-net
 
+  base-ops-init:
+    extends: { file: java/base-env/docker-compose.yml, service: base-ops-init }
+    <<: *base-net
+
+  zookeeper:
+    extends: { file: java/base-env/docker-compose.yml, service: zookeeper }
+    ports: !reset []
+    restart: unless-stopped
+    mem_limit: 256m
+    <<: *base-net
+
+  zk-init:
+    extends: { file: java/base-env/docker-compose.yml, service: zk-init }
+    <<: *base-net
+
+  nacos:
+    extends: { file: java/base-env/docker-compose.yml, service: nacos }
+    ports: !reset []
+    restart: unless-stopped
+    mem_limit: 640m
+    <<: *base-net
+
+  xxl-job-admin:
+    extends: { file: java/base-env/docker-compose.yml, service: xxl-job-admin }
+    ports: !reset []
+    restart: unless-stopped
+    platform: !reset null
+    mem_limit: 512m
+    <<: *base-net
+
   # 底座应用本体：jar 来自底座仓库的构建产物，不进本仓库
   base-app:
     build:
@@ -108,8 +138,12 @@ services:
       BASE_RABBITMQ_PASSWORD: ${BASE_RABBITMQ_PASSWORD:-admin}
       BASE_ES_ADDR: elasticsearch:9200
       BASE_STUB_URL: http://openai-account-stub:8091
-      # 本编排不跑 xxl-job：底座的定时补偿任务不执行，注册失败只打日志
-      BASE_XXL_URL: http://127.0.0.1:9090/xxl-job-admin
+      # 底座原版的分布式组件：Zookeeper（DCC 动态开关）、Nacos（Dubbo 注册中心）、xxl-job（补偿任务调度）
+      BASE_ZK_ADDR: zookeeper:2181
+      BASE_NACOS_ADDR: nacos:8848
+      BASE_XXL_URL: http://xxl-job-admin:9090/xxl-job-admin
+      # 执行器注册地址写死成服务名：底座应用在两个网络上，自动取 IP 可能取到调度中心够不着的那个
+      BASE_XXL_EXECUTOR_ADDR: http://base-app:9999/
       # 日志保留量用部署覆盖（见 java/base-env/base-app/logback-deploy.xml）：底座原配置最多占 15G，单机盘放不下
       BASE_JAVA_OPTS: -Duser.timezone=Asia/Shanghai -XX:MaxRAMPercentage=60 -Dlogging.config=/app/logback-deploy.xml
     volumes:
@@ -130,6 +164,12 @@ services:
         condition: service_healthy
       elasticsearch:
         condition: service_healthy
+      zk-init:
+        condition: service_completed_successfully
+      nacos:
+        condition: service_healthy
+      xxl-job-admin:
+        condition: service_started
     networks:
       - base
       - showcase

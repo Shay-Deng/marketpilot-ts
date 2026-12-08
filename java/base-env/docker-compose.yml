@@ -16,7 +16,7 @@ services:
       - "127.0.0.1:13306:3306"
     volumes:
       - ${BIG_MARKET_HOME}/docs/dev-ops/mysql/my.cnf:/etc/mysql/conf.d/mysql.cnf:ro
-      # 逐个挂底座的建表脚本（不挂整个目录，避免往底座仓库里创建挂载点）；nacos / xxl-job 用不到
+      # 逐个挂底座的建表脚本（不挂整个目录，避免往底座仓库里创建挂载点）；nacos / xxl-job 的库由下面的 base-ops-init 补建
       - ${BIG_MARKET_HOME}/docs/dev-ops/mysql/sql/init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
       - ${BIG_MARKET_HOME}/docs/dev-ops/mysql/sql/big_market.sql:/docker-entrypoint-initdb.d/10-big_market.sql:ro
       - ${BIG_MARKET_HOME}/docs/dev-ops/mysql/sql/big_market_01.sql:/docker-entrypoint-initdb.d/11-big_market_01.sql:ro
@@ -112,6 +112,104 @@ services:
       - ./openai-account-stub/server.mjs:/app/server.mjs:ro
     ports:
       - "127.0.0.1:8091:8091"
+
+  # 一次性任务：补建 xxl-job、Nacos 用的库（数据卷已存在时 initdb 脚本不会再跑）
+  base-ops-init:
+    image: mysql:8.0.32
+    entrypoint: ["sh", "/init.sh"]
+    environment:
+      MYSQL_PWD: ${BASE_MYSQL_ROOT_PASSWORD:-123456}
+    volumes:
+      - ./ops-init/init.sh:/init.sh:ro
+      - ${BIG_MARKET_HOME}/docs/dev-ops/mysql/sql/xxl_job.sql:/sql/xxl_job.sql:ro
+      - ${BIG_MARKET_HOME}/docs/dev-ops/mysql/sql/nacos.sql:/sql/nacos.sql:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  # 底座的 DCC 动态配置中心：降级开关、限流开关存在 /big-market-dcc/config 下；
+  # 底座启动时节点不存在就按注解默认值（都是 close）创建，运行中改节点值，底座监听到后直接改字段，不用重启
+  zookeeper:
+    image: zookeeper:3.9.0
+    environment:
+      ZOO_MY_ID: 1
+      JVMFLAGS: -Xms64m -Xmx128m
+    ports:
+      - "127.0.0.1:2181:2181"
+    healthcheck:
+      test: ["CMD", "zkServer.sh", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  # 一次性任务：底座启动前把 DCC 开关节点预置成 close（原因见脚本注释：底座首次建节点会把客户端 IP 写成开关值）
+  zk-init:
+    image: zookeeper:3.9.0
+    entrypoint: ["bash", "/init.sh"]
+    environment:
+      ZK_ADDR: zookeeper:2181
+    volumes:
+      - ./zk-init/init.sh:/init.sh:ro
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+
+  # 底座 Dubbo 服务的注册中心（底座对外暴露返利、抽奖等 RPC 接口）。单机模式，配置存在 MySQL 的 nacos_config 库
+  nacos:
+    image: nacos/nacos-server:v2.2.3-slim
+    environment:
+      MODE: standalone
+      PREFER_HOST_MODE: hostname
+      SPRING_DATASOURCE_PLATFORM: mysql
+      MYSQL_SERVICE_HOST: mysql
+      MYSQL_SERVICE_DB_NAME: nacos_config
+      MYSQL_SERVICE_PORT: "3306"
+      MYSQL_SERVICE_USER: root
+      MYSQL_SERVICE_PASSWORD: ${BASE_MYSQL_ROOT_PASSWORD:-123456}
+      MYSQL_SERVICE_DB_PARAM: characterEncoding=utf8&connectTimeout=1000&socketTimeout=3000&autoReconnect=true&useSSL=false&allowPublicKeyRetrieval=true
+      # 鉴权密钥：线上在 .env 里换成随机值（NACOS_AUTH_TOKEN 要求 base64、解码后至少 32 字节）
+      NACOS_AUTH_TOKEN: ${NACOS_AUTH_TOKEN:-bWFya2V0cGlsb3QtZGV2LW9ubHktbmFjb3MtdG9rZW4tMzJieXRlcw==}
+      NACOS_AUTH_IDENTITY_KEY: ${NACOS_AUTH_IDENTITY_KEY:-mp-dev-only}
+      NACOS_AUTH_IDENTITY_VALUE: ${NACOS_AUTH_IDENTITY_VALUE:-mp-dev-only}
+      JVM_XMS: 192m
+      JVM_XMX: 320m
+      JVM_XMN: 96m
+    ports:
+      - "127.0.0.1:8848:8848"
+      - "127.0.0.1:9848:9848"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8848/nacos/v1/console/health/readiness || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 20
+    depends_on:
+      base-ops-init:
+        condition: service_completed_successfully
+
+  # 底座的分布式任务调度：本地消息表补偿（SendMessageTaskJob_DB1/DB2）、活动 SKU 库存回写；
+  # 任务和开关沿用底座 xxl_job.sql 里的配置（奖品库存回写任务在原配置里就是停用的）。官方镜像只有 amd64，本机 M 系列芯片走转译
+  xxl-job-admin:
+    image: xuxueli/xxl-job-admin:2.4.1
+    platform: linux/amd64
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/xxl_job?characterEncoding=utf8&autoReconnect=true&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${BASE_MYSQL_ROOT_PASSWORD:-123456}
+      SERVER_PORT: "9090"
+      JAVA_OPTS: -Xms128m -Xmx256m
+    ports:
+      - "127.0.0.1:9090:9090"
+    healthcheck:
+      # 镜像里没有 curl / wget，用 bash 的 /dev/tcp 发一个最小的 HTTP 请求，看登录页是不是 200
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9090 && printf 'GET /xxl-job-admin/toLogin HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q ' 200'"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 20
+    depends_on:
+      base-ops-init:
+        condition: service_completed_successfully
 
 volumes:
   mysqldata:
