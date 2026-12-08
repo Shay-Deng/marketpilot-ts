@@ -17,6 +17,7 @@
     "eval:full": "tsx packages/eval/src/cli.ts full",
     "eval:copilot": "tsx packages/eval/src/copilot-cli.ts",
     "eval:kb": "tsx packages/eval/src/kb-cli.ts",
+    "eval:kb-ablation": "tsx packages/eval/src/kb-ablation.ts",
     "eval:triage": "tsx packages/eval/src/triage-cli.ts",
     "eval:merge": "tsx packages/eval/src/merge-cli.ts",
     "dev": "pnpm --parallel --filter @marketpilot/gateway --filter @marketpilot/worker --filter @marketpilot/web run dev",
