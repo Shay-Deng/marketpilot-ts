@@ -603,6 +603,15 @@
      }
     },
     {
+     "refId": "E",
+     "expr": "sum(increase(updateAwardStockJob_seconds_count{exception=\"none\"}[1m]))",
+     "legendFormat": "奖品库存回写",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    },
+    {
      "refId": "C",
      "expr": "sum(increase(UpdateActivitySkuStockJob_seconds_count{exception=\"none\"}[1m]))",
      "legendFormat": "SKU 库存回写",
@@ -613,7 +622,7 @@
     },
     {
      "refId": "D",
-     "expr": "sum(increase({__name__=~\"SendMessageTaskJob_DB.*_seconds_count|UpdateActivitySkuStockJob_seconds_count\",exception!=\"none\"}[1m]))",
+     "expr": "sum(increase({__name__=~\"SendMessageTaskJob_DB.*_seconds_count|UpdateActivitySkuStockJob_seconds_count|updateAwardStockJob_seconds_count\",exception!=\"none\"}[1m])) or vector(0)",
      "legendFormat": "执行异常",
      "datasource": {
       "type": "prometheus",

@@ -106,7 +106,8 @@ services:
     extends: { file: java/base-env/docker-compose.yml, service: nacos }
     ports: !reset []
     restart: unless-stopped
-    mem_limit: 640m
+    # 堆 320m，加上元空间、线程栈和直接内存，常驻 510～530m（2026-12-08 线上 docker stats 峰值 524m），留 30% 余量
+    mem_limit: 768m
     <<: *base-net
 
   xxl-job-admin:

@@ -161,7 +161,10 @@ public class InjectService {
             if (rv == null) continue;
             int remaining = Integer.parseInt(rv);
             if (!needsRefill(remaining, db, count)) continue;
-            redis.delete(STOCK_QUEUE_KEY + "_" + sid + "_" + awardId);
+            // 底座用 Redisson 延迟队列（延迟 3 秒）投递：还没到期的扣减流水放在 redisson_delay_queue:{队列名} 里，
+            // 只删回写队列的话，补满后它们才转进来，回写任务会把数据库扣得比 Redis 少（Redis 剩余 > 数据库剩余会被判成故障）
+            String queue = STOCK_QUEUE_KEY + "_" + sid + "_" + awardId;
+            redis.delete(List.of(queue, "redisson_delay_queue:{" + queue + "}", "redisson_delay_queue_timeout:{" + queue + "}"));
             for (List<String> chunk : lockKeyChunks(key, count, 2000)) redis.delete(chunk);
             writer(0).update("update strategy_award set award_count_surplus = award_count where strategy_id = ? and award_id = ?", sid, awardId);
             redis.opsForValue().set(key, String.valueOf(count));
