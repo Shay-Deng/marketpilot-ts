@@ -2195,3 +2195,36 @@ node scripts/accept-knowledge.mjs https://marketpilotai.top/api "$STAFF"
 - `pnpm test`、`pnpm lint`、`pnpm typecheck` 通过；gateway 集成测试 8/8。
 - 线上跑一次 F5（`ONLY=F5 node scripts/accept-real-base.mjs https://marketpilotai.top/api <员工码> 1`）：ROOT_CAUSE_FOUND，12.6s。Langfuse 收到 1 条 trace、29 个观测：网关根 span 1、agent 1、节点 10、generation 5、tool 12；generation 带 token（如 4412 / 399）和成本。
 - 在 Langfuse 控制台 Tracing 页能看到 `rca.run`，展开就是 run → 节点 → 模型 / 工具调用。
+
+## 概率类投诉：单人代码答复，突发时做出奖分布检验（2026-12-08）
+
+### 为什么做
+- 用户在线上发现：说"抽奖概率感觉不对"的工单，代码核对链路后没有断点（NONE），会逐人起一次单独排查，每次都调模型（每个 incident 每小时上限 20 次）。
+- 单个用户的几次抽奖记录本来就证明不了概率对不对。概率配错只能在总体上看：一段时间内实际出奖分布和配置概率差多少。所以逐人排查既花钱，也查不出结论。
+- 用户的决定："抽奖上线前都检查了，大概率没问题"，单人直接答复；"很多人都说有问题"再触发排查。监视投诉量的这部分不叫 Agent，全程是代码，归在工作流③。
+
+### 方案（用户已同意）
+- **单人**：结果不对的工单，代码核对完链路没有断点、正文是概率类质疑（概率、运气、黑幕、总是谢谢参与……且没有提到没到账、少发、报错），直接按模板答复（`PROBABILITY_NORMAL`），不起单独排查、不调模型。代码核对这一步保留，用来兜住"嘴上说概率、其实没到账"的情况。
+- **量大**：结果不对的 incident 出现突发告警时，代码读这个活动最近 60 分钟的出奖分布，和配置概率做卡方拟合优度检验：
+  - 只统计责任链走默认抽奖（没被黑名单、权重接管）的抽奖，按规则树接管前按概率抽中的奖品计数。次数锁、库存不足走兜底是规则树的事，不算概率偏离。
+  - 样本少于 300 次，或合并期望值 < 5 的格子后不足 2 格：样本不足，不下结论，下次突发再查。
+  - p < 0.001 判为偏离。配置概率为 0 的奖品被抽中，直接判偏离。
+  - 偏离：告警带上偏离最大的奖品（配置概率 vs 实际出奖率）；之前按模板答复的概率类投诉转人工复核；取最近一个起一次高优先级排查；这个 incident 之后进来的概率类投诉恢复逐人排查（照旧受每小时上限约束）。
+  - 不偏离：继续模板答复，告警里写明"出奖分布和配置一致"。
+- **新增读端口方法** `getDrawDistribution`（活动 + 时间窗），Java 侧从 `agent_draw_decision` 按 `chain_node = DEFAULT` 统计 `chain_award_id`，配置概率读 `strategy_award.award_rate`。读端口从 14 个方法变成 15 个，RCA 也多了这个只读工具。
+
+### 和设计的偏离（原因）
+- design.md §无断点的工单与人工队列原来规定"能对上自己那次抽奖的逐人单独排查"，现在概率类质疑例外，改为代码答复。原因见上，已同步改 design.md。
+- 突发原来"只决定告警和优先级"，现在结果不对的突发还会触发一次分布检验。检验是纯代码，不调模型。
+
+### 做了什么
+- `operators/draw-distribution.ts`：`testDrawDistribution`（卡方拟合优度，期望值 < 5 的格子合并，样本不足不下结论）和 `chiSquarePValue`（正则化不完全伽马函数）。单测 14 条，p 值对照卡方分布查表值。
+- 读端口新增 `getDrawDistribution`（15 个方法）：contracts schema、RCA 工具描述、仿真底座（仿真器不模拟概率，场景不给就是空样本）、Java `ReadService.drawDistribution`。
+- 工作流③：`isProbabilityComplaint`；`IncidentEngine.placeNone` 概率类质疑按模板答复；`IncidentEngine.onBurst` 做分布检验并处理偏离；答复模板 `PROBABILITY_NORMAL`；`ticket_incident` 加 `prob_check*` 三列（迁移 11）；worker 的突发告警调 `onBurst`，读底座失败只记日志。
+- 单测：分类 10 条、引擎 7 条、答复 1 条。
+
+### 验收
+- `pnpm test`、`pnpm lint`、`pnpm typecheck` 通过；`java/agent-adapter` 的 `mvn test` 通过。
+- 本机真实底座：活动 100301 最近一周 9,999 次默认抽奖（另有 243 次被黑名单、权重接管）。检验结果"出奖分布和配置一致"，χ²=11.2、自由度 6、p=0.083。把二等奖实际出奖减半再算：判偏离，p=4.2e-12，指出奖品 102 配置 3.1%、实际 1.7%。
+- 本机重建 worker、gateway：迁移 11 已应用，三个容器 healthy。
+- 线上还没部署：要重建 agent-adapter、worker、gateway 三个镜像。
