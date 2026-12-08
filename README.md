@@ -75,6 +75,8 @@ flowchart LR
   ad --> base
 ```
 
+[看大图（PNG）](docs/diagrams/overview.png)
+
 - **入口只有 gateway**：负责鉴权、限流、工单落库、提交 run，自己不跑 Agent。
   - 排查、配置、答疑这类 run 进 Redis Stream，由 worker 领取执行。
   - 工单直接写进 Postgres，由每个 worker 的分诊循环用 `SKIP LOCKED` 领取。
@@ -146,6 +148,8 @@ flowchart LR
   llm <-.->|"向量 / 精排"| gw
 ```
 
+[看大图（PNG）](docs/diagrams/deploy.png)
+
 - 线上是一台 2 核 8G 的云服务器，Docker Compose 编排 17 个容器。图里省略了监控：Prometheus 抓 base-app 的 `/actuator/prometheus`，Grafana 经 `grafana.` 子站只给员工看。另外省略了 OpenAI 类奖品用的外部发放接口桩。
 - 浏览器只连 Caddy。抽奖页要先在主站登录（共享 cookie，Caddy 用 `forward_auth` 校验）；抽奖、兑换接口直接转给 base-app，反馈转给 gateway。底座中间件不映射任何端口。
 - worker 调模型做对话、向量和精排；gateway 只在知识检索时调向量和精排。
@@ -190,6 +194,8 @@ flowchart LR
   flows --> core
   adapters --> core
 ```
+
+[看大图（PNG）](docs/diagrams/packages.png)
 
 `packages/agents/*` 和 `packages/workflows/*` 只能 import `contracts`、`harness`、`operators`（`rules-qa` 只用前两个），禁止 import `adapter-*`。这条规则写在 `eslint.config.js` 里，CI 的 lint 会卡住。换一个营销系统，只需要实现一套读端口和命令端口。
 
@@ -267,6 +273,8 @@ sequenceDiagram
   A-->>G: DONE（8 秒内没到账返回 ACCEPTED；重复批准从幂等表返回原结果）
 ```
 
+[看大图（PNG）](docs/diagrams/seq-rca.png)
+
 - extract 到 validate 是 RCA 图的 7 个节点。调模型的只有 extract、hypothesize、report（从工单分诊来的 run 直接复用抽取结果）；gatherBaseline、collect 只调工具，locateBreak、validate 是纯代码。
 - 补发不经过 worker：员工批准后由 gateway 签票据，直接调命令网关。底座 8 秒内还没回写到账时返回 ACCEPTED，之后可以再查命令状态。
 
@@ -291,6 +299,8 @@ sequenceDiagram
   Note over W2,PG: 工具调用按 (run_id, step_id) 查 tool_invocation，执行过的直接复用结果。<br/>Copilot 的写命令另靠 Java 侧幂等键去重
   Note over W1,W2: 进程直接崩溃（来不及让出）：租约过期后，reaper（每 10 秒）把 run 重新入队。<br/>旧 worker 如果还活着，写 checkpoint 和结束 run 时 fence 校验与写入在同一事务里，旧 fence 被拒绝
 ```
+
+[看大图（PNG）](docs/diagrams/seq-takeover.png)
 
 线上验收脚本 `scripts/accept-prod.sh` 就按这张图验证：在 run 运行中给持有租约的 worker 发 SIGTERM，检查另一个 worker 接手、fence 增大、工具没有重复执行、SSE 事件序号连续。
 
@@ -348,6 +358,8 @@ sequenceDiagram
   G-->>U: 已为你补发，请到账户里查收
 ```
 
+[看大图（PNG）](docs/diagrams/seq-tickets.png)
+
 同一个故障 60 人投诉，只跑 1 次代表排查；补发对象由代码逐人核对，不靠组结论推。
 
 ### 活动配置 Copilot
@@ -396,6 +408,8 @@ sequenceDiagram
   W->>W: verify：逐格对照预期装配
   W-->>O: 已生效（SSE 推送）
 ```
+
+[看大图（PNG）](docs/diagrams/seq-copilot.png)
 
 run 停在反问和审批时会"停车"：放掉租约、不占并发槽，人回复后再从 checkpoint 恢复。interrupt 之前的节点没有副作用，恢复时整段重跑也安全。
 
