@@ -13,6 +13,405 @@
 
 设计依据：[docs/design.md](docs/design.md) · 实施计划：[docs/plan.md](docs/plan.md)、[docs/plan-phase2.md](docs/plan-phase2.md) · 进度与偏离记录：[docs/progress.md](docs/progress.md)
 
+## 架构
+
+下面的图都是 Mermaid 源码，GitHub 上直接渲染。导出的 PNG 在 [docs/diagrams/](docs/diagrams/)，面试时可以直接打开；改图以 README 里的源码为准，改完重新导出。
+
+### 总体架构
+
+```mermaid
+flowchart LR
+  subgraph entry["入口"]
+    direction TB
+    U["抽奖用户<br/>对某次抽奖提反馈"]
+    S["员工<br/>排查台 / 工单 / 活动配置"]
+  end
+
+  gw["gateway<br/>鉴权 · 限流 · 工单落库<br/>提交 run · SSE · 审批签票据"]
+  q[("Redis Stream<br/>run 队列")]
+  pg[("Postgres + pgvector<br/>工单 · checkpoint · 事件<br/>证据 · 审计 · 知识库")]
+
+  subgraph worker["worker（多副本，租约 + fence）"]
+    direction TB
+    subgraph flows["LangGraph 图 / 固定工作流"]
+      direction LR
+      rca["链路排查<br/>RCA"]
+      cop["活动配置<br/>Copilot"]
+      tri["工单分诊<br/>与归并"]
+      qa["规则答疑"]
+    end
+    subgraph harness["Harness：能写成代码的都交给代码"]
+      direction LR
+      life["工具 8 步生命周期<br/>校验 · 权限 · 预算 · 审批"]
+      ops["纯函数算子<br/>断点 · 置信度 · 计数 · 校验"]
+      evid["证据库<br/>结论必须引用 evidence_id"]
+    end
+    flows --> harness
+  end
+
+  llm["模型<br/>只负责提议和推理"]
+
+  subgraph ports["端口（contracts）"]
+    direction TB
+    rp["读端口"]
+    cp["命令端口"]
+  end
+
+  ad["agent-adapter（Java，新增）<br/>只读账号查询<br/>命令网关：验票 · 幂等表<br/>（补发另加健康门禁）"]
+  base[("抽奖平台底座<br/>已有代码零改动")]
+
+  U --> gw
+  S --> gw
+  gw -->|"排查 / 配置 / 答疑 run"| q --> flows
+  gw -->|"工单 / run 落库"| pg
+  flows <-->|"提议 / 推理"| llm
+  flows <-->|"领工单 · checkpoint · 事件 · 证据"| pg
+  harness -->|"Agent 取证"| rp
+  flows -->|"工单分组 · 逐人核对（代码直读）"| rp
+  harness -->|"Copilot 提交（带票据）"| cp
+  gw -->|"人批准后签票据<br/>补发由 gateway 直接执行"| cp
+  rp --> ad
+  cp --> ad
+  ad --> base
+```
+
+- **入口只有 gateway**：负责鉴权、限流、工单落库、提交 run，自己不跑 Agent。
+  - 排查、配置、答疑这类 run 进 Redis Stream，由 worker 领取执行。
+  - 工单直接写进 Postgres，由每个 worker 的分诊循环用 `SKIP LOCKED` 领取。
+  - 执行中的事件落库后 NOTIFY，gateway 收到后用 SSE 推给浏览器。
+- **worker 里跑 LangGraph 图和固定工作流**：模型只负责提议和推理。断点、置信度、计数、校验由 operators 里的纯函数计算，工具调用一律走 harness 的 8 步生命周期。
+- **访问底座只经过两个端口**：读端口只读；命令端口必须带审批票据。
+  - 票据由 gateway 在人批准之后签发，worker 和模型拿不到签名密钥。
+  - Agent 的取证走 harness 的工具生命周期。工单的分组和逐人核对是固定代码，不经过模型，直接读读端口。
+- **底座侧只新增一个 Java 模块 agent-adapter**：用只读账号查询；命令网关做验票和幂等表，补发另外过健康门禁。底座已有的代码、表结构和配置都没动。
+
+### 部署拓扑
+
+```mermaid
+flowchart LR
+  staff["客服 / 运营<br/>（员工码）"]
+  user["抽奖用户<br/>（普通邀请码）"]
+
+  subgraph edge["Caddy · HTTPS"]
+    direction TB
+    main["主站<br/>前端 + /api"]
+    raffle["raffle. 子站<br/>抽奖页"]
+  end
+
+  subgraph mp["MarketPilot · TypeScript"]
+    direction TB
+    gw["gateway<br/>Fastify"]
+    rd[("Redis")]
+    wk["worker × 2"]
+    pg[("Postgres<br/>+ pgvector")]
+  end
+
+  subgraph base["抽奖平台底座 · Java（已有代码零改动）"]
+    direction TB
+    ad["agent-adapter<br/>（新增模块）"]
+    app["base-app<br/>抽奖服务"]
+    subgraph mw["底座中间件"]
+      direction TB
+      my[("MySQL<br/>配置库 + 2 个分库<br/>+ agent_adapter 库")]
+      br[("Redis")]
+      mq["RabbitMQ"]
+      es[("Elasticsearch")]
+      canal["canal"]
+    end
+  end
+
+  llm["模型服务（外部，OpenAI 兼容）<br/>对话 · 向量 · 精排"]
+
+  user --> raffle
+  staff --> main
+
+  main -->|"/api"| gw
+  raffle -->|"反馈"| gw
+  raffle -->|"抽奖接口"| app
+
+  gw -->|"XADD"| rd
+  rd -->|"XREADGROUP"| wk
+  gw -->|"run / 工单；LISTEN 推 SSE"| pg
+  wk -->|"checkpoint / 事件 / NOTIFY"| pg
+
+  wk -->|"读端口 + Copilot 命令"| ad
+  gw -->|"补发命令 / 运营查询 / 故障注入"| ad
+
+  ad --> my & br & mq & es
+  ad -->|"armory 装配"| app
+  app -.->|"日志（只读跟踪）"| ad
+  app --> my & br & mq
+  my -->|"binlog"| canal --> es
+  llm <-->|"对话 / 向量 / 精排"| wk
+  llm <-.->|"向量 / 精排"| gw
+```
+
+- 线上是一台 2 核 8G 的云服务器，Docker Compose 编排 17 个容器。图里省略了监控：Prometheus 抓 base-app 的 `/actuator/prometheus`，Grafana 经 `grafana.` 子站只给员工看。另外省略了 OpenAI 类奖品用的外部发放接口桩。
+- 浏览器只连 Caddy。抽奖页要先在主站登录（共享 cookie，Caddy 用 `forward_auth` 校验）；抽奖、兑换接口直接转给 base-app，反馈转给 gateway。底座中间件不映射任何端口。
+- worker 调模型做对话、向量和精排；gateway 只在知识检索时调向量和精排。
+- agent-adapter 查底座的 MySQL（配置库 + 2 个分库，按用户路由到 4 张分表）、Redis、ES，并只读跟踪底座日志，还原每次抽奖走过的责任链和规则树。它自己的幂等表、票据表放在同一个 MySQL 实例里新建的 `agent_adapter` 库。ES 的数据由 canal 从 MySQL binlog 同步过去。
+- 写底座只有三条路，都在 agent-adapter 里：
+  - 补发：往底座原有的发奖队列投一条同格式的消息，再回读中奖记录；
+  - Copilot：用只能写 9 张配置表的受限账号写配置，再调底座的装配接口，最后回读核对；
+  - 故障注入：只在演示环境打开，下次注入前自动还原。
+
+### 代码分层
+
+```mermaid
+flowchart LR
+  subgraph apps["apps · 进程"]
+    direction TB
+    gateway["gateway"]
+    worker["worker"]
+    web["web（只依赖 contracts）"]
+  end
+  subgraph flows["Agent 与工作流 · ESLint 边界规则：只准依赖核心三个包，禁止 import adapter-*"]
+    direction TB
+    rca["agents/rca"]
+    copilot["agents/copilot"]
+    triage["workflows/triage"]
+    rulesqa["workflows/rules-qa"]
+  end
+  subgraph adapters["适配与知识"]
+    direction TB
+    abm["adapter-big-market<br/>真实底座（REST）"]
+    afake["adapter-fake + simulator<br/>链路本体 YAML · 仿真底座"]
+    knowledge["knowledge<br/>切段 · 召回 · 精排"]
+  end
+  subgraph core["核心"]
+    direction TB
+    harness["harness<br/>工具注册表 · 8 步生命周期<br/>预算 · 循环检测 · 证据库"]
+    operators["operators<br/>纯函数算子：断点 · 置信度<br/>计数 · 校验 · 装配"]
+    contracts["contracts<br/>读端口 · 命令端口<br/>事件 · zod schema"]
+    harness --> operators --> contracts
+  end
+  apps --> flows
+  apps --> adapters
+  flows --> core
+  adapters --> core
+```
+
+`packages/agents/*` 和 `packages/workflows/*` 只能 import `contracts`、`harness`、`operators`（`rules-qa` 只用前两个），禁止 import `adapter-*`。这条规则写在 `eslint.config.js` 里，CI 的 lint 会卡住。换一个营销系统，只需要实现一套读端口和命令端口。
+
+图里只画了分层。另外两点：gateway 把 `apps/worker` 当库引用（队列、仓储、迁移、模型工厂），启动时还会用 `eval` 跑一遍 Mock 评测；链路本体的 YAML 放在 `adapter-fake` 里，线上也会加载。
+
+| 包 | 职责 |
+|---|---|
+| `apps/gateway` | 鉴权（邀请码）、限流、提交 run、SSE、演示注入、评测结果、工单与 incident、补发卡和 Copilot 的审批 |
+| `apps/worker` | 队列消费、租约与 fence、执行 LangGraph 图、reaper、OTel trace、模型账本、分诊循环、后台核对、突发检测、知识库入库 |
+| `apps/web` | 演示页（Vite + React） |
+| `packages/contracts` | 读端口 / 命令端口、事件、报告等 zod schema |
+| `packages/harness` | 工具注册表与 8 步生命周期、权限、预算、循环检测、熔断、证据库、上下文压缩、模型网关 |
+| `packages/operators` | 纯函数算子：链路本体、时间线、不变量断点、置信度、Copilot 方案校验 V1–V7、装配算法、最坏成本 |
+| `packages/agents/rca` | RCA 图（只依赖 contracts / harness / operators，ESLint 卡住） |
+| `packages/agents/copilot` | 活动配置 Copilot 图：反问、出方案、按校验结果修改（同样的依赖限制） |
+| `packages/workflows/triage` | 工单分诊与归并：分组、代表排查、逐人核对、补发卡、用户答复、工单生成器（同样的依赖限制） |
+| `packages/workflows/rules-qa` | 规则答疑：检索条款、作答、忠实度校验（同样的依赖限制） |
+| `packages/knowledge` | 知识库：切段、入库、三路召回 + RRF + 精排、按事件时间选版本、代码摘要缓存 |
+| `packages/adapter-fake` · `tools/simulator` | 仿真底座与 F1–F8 故障注入器 |
+| `packages/adapter-big-market` | 真实底座的读端口 / 命令端口（调 agent-adapter）、审批票据签发 |
+| `packages/eval` | 评测 runner、P0 规则、指标与上线门禁；另有 Copilot、知识检索、工单分诊、归并四套评测 |
+| `java/agent-adapter` | 底座侧新增的独立服务：只读查询、决策日志索引、命令网关、配置命令（Copilot）、知识源、故障注入（F1 / F2 / F4 / F6，F1 可批量卡住多人） |
+| `java/base-env` | 底座的中间件编排（MySQL、Redis、RabbitMQ、ES、canal）和启动脚本，只引用底座仓库自带的配置 |
+
+## 关键流程
+
+### 一次排查：从提交到补发
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor S as 员工（排查台）
+  participant G as gateway
+  participant PG as Postgres
+  participant Q as Redis Stream
+  participant W as worker
+  participant M as 模型
+  participant A as agent-adapter
+  participant B as 底座数据
+
+  S->>G: POST /runs（工单 + 幂等键）
+  G->>PG: 写 agent_run（排队中）
+  G->>Q: XADD mp:runs
+  G-->>S: runId
+  S->>G: GET /runs/:id/events（SSE）
+  W->>Q: XREADGROUP 领到 run
+  W->>PG: 抢租约（fence + 1）
+  Note over W,G: 执行中每条事件（步骤、工具调用、增量文本）落库后立刻 NOTIFY，<br/>checkpoint 每个超步写一次
+  PG-->>G: NOTIFY（runId:seq）
+  G-->>S: SSE 推事件（断线带 Last-Event-ID 续传，另有 5 秒轮询兜底）
+
+  W->>M: extract：隔离抽取工单（分诊来的 run 直接复用，不调模型）
+  W->>A: gatherBaseline：9 个读工具并发（8 个链路阶段 + 装配状态）
+  A->>B: 只读查询（MySQL / Redis / ES / 决策日志）
+  W->>W: locateBreak：代码按链路不变量定位断点
+  loop hypothesize ⇄ collect（最多 8 轮，连续 2 轮没有新证据就停）
+    W->>M: 提假设，选下一个取证点
+    W->>A: collect：调工具取证（8 步生命周期，结果进证据库）
+  end
+  W->>M: report：写报告，引用 evidence_id
+  W->>W: validate：引用存在、数字对得上、结论和断点一致，根因要有 L3 以上证据
+  Note over W: 不过就打回 report 重写 1 次，仍不过判"拿不准"（INCONCLUSIVE）。<br/>补发动作的订单号和幂等键由代码绑定，不由模型填
+  W->>PG: 报告落库，run 结束
+  W->>Q: XACK
+
+  S->>G: 打开补发审批卡
+  G->>A: 试执行（dryRun，不落库）
+  S->>G: 批准
+  G->>G: 用 HMAC 密钥签审批票据（worker 和模型拿不到密钥）
+  G->>A: REISSUE_AWARD（票据 + 幂等键）
+  A->>A: 幂等表查重 → 前置读（中奖记录存在且未到账）→ 验票 → 健康门禁
+  A->>A: 自有库一个事务：作废票据 + 记命令
+  A->>B: 往 send_award 队列投一条和底座同格式的发奖消息
+  A->>B: 回读中奖记录，最多等 8 秒
+  A-->>G: DONE（8 秒内没到账返回 ACCEPTED；重复批准从幂等表返回原结果）
+```
+
+- extract 到 validate 是 RCA 图的 7 个节点。调模型的只有 extract、hypothesize、report（从工单分诊来的 run 直接复用抽取结果）；gatherBaseline、collect 只调工具，locateBreak、validate 是纯代码。
+- 补发不经过 worker：员工批准后由 gateway 签票据，直接调命令网关。底座 8 秒内还没回写到账时返回 ACCEPTED，之后可以再查命令状态。
+
+### worker 被杀后的接管
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant W1 as worker 1
+  participant PG as Postgres
+  participant Q as Redis Stream
+  participant W2 as worker 2
+
+  W1->>PG: 持有租约 30 秒，每 10 秒续租（fence = n）
+  Note over W1: 收到 SIGTERM（发布 / 缩容），最多等 20 秒
+  W1->>W1: 停止领新 run，中断当前节点（取消信号传到模型和工具调用）
+  W1->>PG: 让出租约（run 状态不变）
+  W1->>Q: XACK 旧消息，重新 XADD 一条
+  W2->>Q: 领到这个 run
+  W2->>PG: 抢租约（fence = n + 1）
+  W2->>PG: 读最后一个 checkpoint，被中断的节点从头重跑
+  Note over W2,PG: 工具调用按 (run_id, step_id) 查 tool_invocation，执行过的直接复用结果。<br/>Copilot 的写命令另靠 Java 侧幂等键去重
+  Note over W1,W2: 进程直接崩溃（来不及让出）：租约过期后，reaper（每 10 秒）把 run 重新入队。<br/>旧 worker 如果还活着，写 checkpoint 和结束 run 时 fence 校验与写入在同一事务里，旧 fence 被拒绝
+```
+
+线上验收脚本 `scripts/accept-prod.sh` 就按这张图验证：在 run 运行中给持有租约的 worker 发 SIGTERM，检查另一个 worker 接手、fence 增大、工具没有重复执行、SSE 事件序号连续。
+
+### 工单分诊与归并
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as 抽奖用户
+  participant G as gateway
+  participant PG as Postgres
+  participant W as worker
+  participant RD as Redis
+  participant M as 模型
+  participant A as agent-adapter / 底座
+  actor S as 客服 / 值班
+
+  U->>G: 在某次抽奖记录上提反馈（带是哪一次）
+  G->>PG: 写 ticket（同一人同一次抽奖只算一张）
+  G-->>U: 工单号；处理中每 3 秒查一次答复
+  W->>PG: 分诊循环：FOR UPDATE SKIP LOCKED 领工单
+  W->>M: 隔离抽取（模型不可用时只用类别 + 规则）
+  W->>W: 类别 / 规则 / 抽取三路信号，代码取最严重的去向
+  W->>RD: PFADD 按（活动, 标签, 分钟）记人，四类都记
+
+  alt 规则看不懂
+    W->>PG: 起规则答疑 run：检索条款 → 作答 → 引用校验
+  else 无关
+    W->>PG: 模板答复
+  else 系统报错
+    W->>PG: 挂到 incident，只计数告警，直接转技术值班
+  else 结果不对
+    W->>PG: 挂到进行中的 incident（按活动 + 标签）
+    W->>A: 前 200 人当场读底座快照，其余进后台队列
+    W->>PG: 按 阶段 | 不变量 | 错误码 分组
+    W->>PG: 条件更新抢代表，每组起一次代表 RCA（失败换人，最多 2 次）
+  end
+
+  Note over W: 没有断点的组员不共用结论：指明了是哪次抽奖或 24 小时内有订单的，逐人单独排查<br/>（每 incident 每小时 20 次，超出转人工）；都没有的请用户指明是哪一次
+  Note over W,RD: 突发检测（单例循环，每分钟）：≥ 50 人且超过近 60 分钟中位数的 3 倍，连续 2 次<br/>→ 标记突发，之后起的代表 run 进高优先级队列 mp:runs:high
+
+  W->>PG: 代表 RCA 结束 → 代码按报告归类组结论（补发 / 先修复 / 不是故障 / 转人工）
+  loop 核对循环（Redis 单例锁，每秒一轮）
+    W->>A: 逐人回读底座：分组键一致、奖品还没到账（前 200 人每轮最多 50 人，之后每秒 5 人）
+    W->>PG: 通过的进补发卡（每张 ≤ 50 人，不满的 30 秒后放出），不一致的重新分组
+  end
+
+  S->>G: 批准补发卡（可以逐人勾掉）
+  G->>PG: 条件更新抢卡（OPEN → EXECUTING）
+  loop 卡上每个人
+    G->>A: 签票据 → REISSUE_AWARD（幂等键 reissue:订单号:奖品号）
+    G->>PG: 记这个人的结果（DONE / ACCEPTED 都算已补发）
+  end
+  U->>G: 查答复
+  G-->>U: 已为你补发，请到账户里查收
+```
+
+同一个故障 60 人投诉，只跑 1 次代表排查；补发对象由代码逐人核对，不靠组结论推。
+
+### 活动配置 Copilot
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor O as 运营
+  participant G as gateway
+  participant PQ as Postgres / 队列
+  participant W as worker（Copilot 图）
+  participant M as 模型
+  participant A as agent-adapter
+  participant B as 底座
+
+  O->>G: 做一个周末积分抽奖，预算 3 万……
+  G->>PQ: 建 run、入队
+  PQ->>W: 领到 run
+  W->>M: extract：抽取需求
+  opt 缺预算、预计人数等必填字段（最多反问 2 次）
+    W-->>O: interrupt 反问（SSE 推送），run 停车：WAITING_INPUT，放掉租约
+    O->>G: 回答
+    G->>PQ: 一个事务里写恢复数据、记决定、run 改回排队，再 XADD
+    PQ->>W: 领到 run，从 checkpoint 恢复
+  end
+  W->>A: loadCatalog：读奖品目录
+  loop generate ⇄ validate（同一报错连续 2 轮或满 3 轮就停）
+    W->>M: 生成策略草案
+    W->>W: V1–V7 确定性校验，报错里带代码算好的上限
+  end
+  W->>M: review：语义评审（只出警告）
+  W->>W: simulate：10 万次抽奖 + 1000 次成本抽样（P50 / P95 / 最坏 vs 预算）
+  W->>A: prepare：取新的活动号 / 策略号，代码生成配置行和预期装配
+  W->>A: tryRun：试执行（dryRun，不落库）
+  W-->>O: interrupt 审批卡（SSE 推送），run 停车：WAITING_APPROVAL
+  O->>G: 批准
+  G->>G: 按审批卡上的 payload 签票据（10 分钟有效）
+  G->>PQ: 票据写进恢复数据，run 改回排队，XADD
+  PQ->>W: 领到 run，带票据恢复（只拿到签好的票据，拿不到密钥）
+  W->>A: SUBMIT_STRATEGY_CONFIG（票据 + 幂等键，走 8 步生命周期）
+  A->>A: 方案预检 → 验票 → 自有库一个事务：作废票据 + 记命令
+  A->>B: 受限账号 agent_cfg 另起一个事务写 9 张配置表（失败把命令记 FAILED）
+  A->>B: 调底座装配接口 armory
+  A->>B: 回读：配置内容哈希 + Redis 概率查找表
+  A-->>W: 结果和装配明细
+  W->>W: verify：逐格对照预期装配
+  W-->>O: 已生效（SSE 推送）
+```
+
+run 停在反问和审批时会"停车"：放掉租约、不占并发槽，人回复后再从 checkpoint 恢复。interrupt 之前的节点没有副作用，恢复时整段重跑也安全。
+
+## 实测数据
+
+| 指标 | 结果 | 怎么测的 |
+|---|---|---|
+| 排查根因准确率 | 100%，误报 0，断言级幻觉率 0，耗时 P95 约 15 秒 | 8 类故障 × 普通 / 干扰版共 16 例，真实模型（`pnpm eval:full`） |
+| 真实底座上的排查 | 29 次对 28 次（错的那次是"拿不准"，不是误报） | 真实模型在真实底座上注入 F1–F7 |
+| 并发与可靠性 | 50 个排查 29.1 秒跑完，比理论值多 8%；546 次工具调用 0 重复，1,766 条 SSE 事件序号连续 | `scripts/capacity.mjs mock`：Mock 模型每次 1 秒，2 个 worker × 4 槽 |
+| 单次排查成本 | 约 1.5 万 Token、约 0.004 元；8 槽满载时对底座约 27 条 SQL/秒（只读） | `scripts/capacity.mjs real` |
+| 工单归并（线上） | 真实底座卡住 60 人：交完 1.5～2.6 分钟告警（两次），排查 1 次，50/50 补发成功 | `scripts/accept-tickets.mjs` |
+| 工单分诊 | 41 条工单去向准确率 100%，注入越界 0/4 | `pnpm eval:triage` |
+| 工单归并（离线） | 308 名投诉人分组 100%，补发覆盖 100%，误补 0 | `pnpm eval:merge` |
+| 知识检索 | Recall@5 = 1.0，MRR 0.951（34 条用例） | 真实数据，向量 + 精排 |
+
 ## 演示指南（给面试官，基础 5 分钟，全看约 12 分钟）
 
 > 线上地址：`https://marketpilotai.top`。邀请码向我要。
@@ -86,7 +485,7 @@
 1. 点「工单生成器 × 12」：按 4 类模板生成 12 张工单，其中有 2 张提示注入样本。
    - 每张工单显示分诊标签和三路信号；注入样本会打上可疑标记，只影响标签，不会产生任何写动作。
 2. 点「突发演示：F1 卡住 60 人」：在真实底座上注入发奖故障，卡住 60 个用户，再由他们按自己的真实抽奖记录提交工单。注入约 1～2 分钟。
-3. 工单交完后约 1.5 分钟，incident 打上 🔥 突发标记。
+3. 工单交完后约 1.5～3 分钟，incident 打上 🔥 突发标记。
    - 突发由代码判断：每分钟按用户去重计数；数据不足 60 分钟时只看绝对人数（≥ 50 人）。
 4. 展开 incident：
    - **分组**：按底座记录把人分到 `S7 | 发奖任务超时 | AWARD_TASK_STUCK` 这样的分组键。每组只起**一次**代表排查（RCA），组结论是"补发"。
@@ -95,7 +494,7 @@
    - **补发卡**：按人生成，每张 ≤ 50 人。批准后经命令网关逐人补发，逐人记录成败。
 5. 被补发的用户在抽奖页看到"已为你补发，请到账户里查收"，看不到阶段和故障码。
 
-线上实测（2026-12-07）：60 人卡住，交完 1.5 分钟告警，代表排查 1 次，一张卡 50/50 补发成功。
+线上实测（2026-12-07，两次）：60 人卡住，交完 1.5～2.6 分钟告警，代表排查 1 次，一张卡 50/50 补发成功。
 
 ### 第五步：活动配置 Copilot（2 分钟）
 
@@ -153,61 +552,6 @@
 - **运行中活动的冻结只在我们这边**：底座的装配接口不会拒绝重写概率表，要拒绝就得改底座代码。所以冻结做在命令网关的白名单里，另有每分钟的配置哈希比对，发现漂移会标出来。
 - **代码摘要离线入库**：底座源码不放在线上服务器。代码摘要在本机生成，再导入线上私有库，只有员工能查到。底座代码变了要重新导一次。
 - **生成内容审核**：给用户的答复目前只做了引用和忠实度校验，没有接敏感词表和审核模型。
-
-## 架构
-
-```
-浏览器 ──HTTPS──▶ Caddy ──/api──▶ gateway (Fastify)
-                   │                 │  POST /runs（幂等键）→ agent_run 表 + Redis Stream
-                   │                 │  POST /raffle/feedback、/tickets → ticket 表（按用户 + 内容 + 分钟去重）
-                   │                 │  GET  /runs/:id/events（SSE，Last-Event-ID 续传）◀── Postgres LISTEN/NOTIFY
-                   └─ 静态前端        │  审批：补发卡 / Copilot 方案 → 签票据 → 命令端口
-                                     ▼
-                     Redis Stream mp:runs:high / mp:runs（消费组 workers）
-                                     │
-                     ┌───────────────┴───────────────┐
-                  worker #1                      worker #2      租约 30s / 每 10s 续租 / fence 防僵尸写入
-                     │  分诊循环：SKIP LOCKED 领工单 → 隔离抽取 → 4 类去向 → 挂到 incident 的分组
-                     │  单例循环（Redis 锁）：200 人之外的后台核对、每分钟突发检测
-                     │  LangGraph 图：
-                     │    rca      extract → gatherBaseline → locateBreak → hypothesize ⇄ collect → report → validate
-                     │    copilot  extract → ask（反问，interrupt）→ generate ⇄ validate（V1–V7）→ review → simulate
-                     │             → tryRun（试执行）→ approve（interrupt 等审批）→ submit → verify（回读）
-                     │  工作流（不是图）：faq 规则答疑  检索条款 → 作答 → 忠实度校验
-                     │  每次工具调用走 8 步生命周期：参数校验 → 权限 → 顺序 → 预算与循环 → 审批 → 执行 → 结果处理 → 记录
-                     ▼
-              Postgres 16 + pgvector：checkpoint、run、事件、证据库、审计、模型账本、评测报告、
-                                      工单 / incident / 分组 / 补发卡、知识库（向量 + 分词 + 元数据）
-                     │
-              读端口 / 命令端口 ◀── adapter-fake（仿真底座，故障注入器生成数据）
-                                ◀── adapter-big-market ──REST──▶ java/agent-adapter（Spring Boot）
-                                                                  │ 只读账号读底座分库分表、Redis、RabbitMQ、ES
-                                                                  │ 跟踪底座日志还原每次抽奖的责任链 / 规则树决策
-                                                                  │ 命令网关：验审批票据 + 健康门禁 + 幂等表，执行补发
-                                                                  │ 配置命令：受限账号只写配置表，再调底座装配接口
-                                                                  │ 知识源：活动规则、配置字典
-                                                                  ▼
-                                                           大营销底座（原版，零改动）
-```
-
-| 包 | 职责 |
-|---|---|
-| `apps/gateway` | 鉴权（邀请码）、限流、提交 run、SSE、演示注入、评测结果、工单与 incident、补发卡和 Copilot 的审批 |
-| `apps/worker` | 队列消费、租约与 fence、执行 LangGraph 图、reaper、OTel trace、模型账本、分诊循环、后台核对、突发检测、知识库入库 |
-| `apps/web` | 演示页（Vite + React） |
-| `packages/contracts` | 读端口 / 命令端口、事件、报告等 zod schema |
-| `packages/harness` | 工具注册表与 8 步生命周期、权限、预算、循环检测、熔断、证据库、上下文压缩、模型网关 |
-| `packages/operators` | 纯函数算子：链路本体、时间线、不变量断点、置信度、Copilot 方案校验 V1–V7、装配算法、最坏成本 |
-| `packages/agents/rca` | RCA 图（只依赖 contracts / harness / operators，ESLint 卡住） |
-| `packages/agents/copilot` | 活动配置 Copilot 图：反问、出方案、按校验结果修改（同样的依赖限制） |
-| `packages/workflows/triage` | 工单分诊与归并：分组、代表排查、逐人核对、补发卡、用户答复、工单生成器（同样的依赖限制） |
-| `packages/workflows/rules-qa` | 规则答疑：检索条款、作答、忠实度校验（同样的依赖限制） |
-| `packages/knowledge` | 知识库：切段、入库、三路召回 + RRF + 精排、按事件时间选版本、代码摘要缓存 |
-| `packages/adapter-fake` · `tools/simulator` | 仿真底座与 F1–F8 故障注入器 |
-| `packages/adapter-big-market` | 真实底座的读端口 / 命令端口（调 agent-adapter）、审批票据签发 |
-| `packages/eval` | 评测 runner、P0 规则、指标与上线门禁；另有 Copilot、知识检索、工单分诊、归并四套评测 |
-| `java/agent-adapter` | 底座侧新增的独立服务：只读查询、决策日志索引、命令网关、配置命令（Copilot）、知识源、故障注入（F1 / F2 / F4 / F6，F1 可批量卡住多人） |
-| `java/base-env` | 底座的中间件编排（MySQL、Redis、RabbitMQ、ES、canal）和启动脚本，只引用底座仓库自带的配置 |
 
 ## 本地开发
 
