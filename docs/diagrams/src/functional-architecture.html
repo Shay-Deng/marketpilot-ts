@@ -48,7 +48,7 @@
     <div class="li">同类工单归并成一个 incident</div>
     <div class="li">按底座记录分组，每组一个代表排查</div>
     <div class="li">其余组员由代码逐人核对、按人补发</div>
-    <div class="li">窗口计数 · 突发检测 · 紧急程度（代码算）</div>
+    <div class="li">投诉人数去重计数 · 突发检测（代码算）</div>
     <div class="li">人工队列：直接回复 / 发起单独排查</div>
   </div>
   <div class="col">
@@ -116,13 +116,13 @@
   <div class="col">
     <div class="cap b">活动与策略</div>
     <div class="li b">活动 · SKU 商品 · 额度账户</div>
-    <div class="li b">策略概率装配到 Redis</div>
+    <div class="li b">策略概率装配到 Redis<span class="tag e">压测版加本地配置缓存</span></div>
     <div class="li b">奖品与规则配置（权重、次数锁、兜底）</div>
   </div>
   <div class="col">
     <div class="cap b">任务与治理</div>
     <div class="li b">消息落库 + 补偿发送</div>
-    <div class="li b">SKU 库存消费 → 回写数据库</div>
+    <div class="li b">奖品 / SKU 库存：Redis 扣减 → 异步回写数据库</div>
     <div class="li b">xxl-job 每 5 秒调度，分布式锁互斥</div>
     <div class="li b">DCC 动态开关：降级 · 限流（Zookeeper）</div>
     <div class="li b">Dubbo RPC 对外接口（Nacos 注册）</div>

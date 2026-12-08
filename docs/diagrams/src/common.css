@@ -24,6 +24,7 @@ h1 { font-size: 26px; font-weight: 700; }
 .tag { display: inline-block; font-size: 11px; padding: 0 5px; border-radius: 3px; margin-left: 4px; vertical-align: 1px; font-weight: 400; }
 .tag.n { background: #dd7a17; color: #fff; }
 .tag.p { background: #cbd2d9; color: #3e4c59; }
+.tag.e { background: #5f6b7a; color: #fff; }
 
 .group { border-radius: 8px; padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 8px; }
 .group > .gt { font-size: 15px; font-weight: 700; text-align: center; }
