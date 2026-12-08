@@ -19,7 +19,7 @@
 
 ### 系统架构
 
-底座按它的设计架构完整画出，MarketPilot 新增的部分用橙色标出。演示环境是单机部署，底座设计里的 CDN、Nginx、Apisix、第二机房、预发、Nacos、Zookeeper、xxl-job、运营平台没有部署，图里用虚线框表示；实际跑的容器见下面的「部署拓扑」。
+蓝色是底座原有的部分，橙色是 MarketPilot 新增的部分，灰色是压测环境专用的部分。底座按演示环境实际运行的样子画：Zookeeper（DCC 动态开关）、Nacos（Dubbo 注册中心）、xxl-job（补偿任务调度）都在运行。
 
 [![系统架构](docs/diagrams/system-architecture.png)](docs/diagrams/system-architecture.png)
 
@@ -38,6 +38,20 @@
 上半部分是 MarketPilot 新增的四块业务能力和支撑它们的 Agent 平台能力，下半部分是底座原有的业务功能，中间只隔着 agent-adapter 的读端口和命令端口。
 
 [![应用功能架构](docs/diagrams/functional-architecture.png)](docs/diagrams/functional-architecture.png)
+
+### 两个环境
+
+压测和演示是两个环境，目的不同，跑的代码也不同：
+
+| | 压测环境 | 演示环境 |
+|---|---|---|
+| 目的 | 验证抽奖热点路径的并发能力 | 验证 Agent 接上完整业务链路 |
+| 代码 | 压测版底座：只有策略域，加了本地缓存 | 完整底座（活动、发奖、返利、积分、MQ、补偿任务）+ MarketPilot |
+| 机器 | 本地三台机器 | 一台 2 核 8G 云服务器 |
+| 入口 | Nginx 负载均衡到 2 个应用节点 | Caddy（HTTPS + 邀请码登录） |
+| 数字 | 8.3 万 QPS | 不做压测，只给演示 |
+
+Agent 接的是完整底座，因为它要排查的是"抽奖 → 中奖记录 → MQ → 发奖"整条链路，压测版只有策略域，发奖、补发这些场景没有对象。
 
 ### 部署拓扑
 
@@ -71,6 +85,9 @@ flowchart LR
       mq["RabbitMQ"]
       es[("Elasticsearch")]
       canal["canal"]
+      zk["Zookeeper<br/>DCC 动态开关"]
+      nacos["Nacos<br/>Dubbo 注册中心"]
+      xxl["xxl-job-admin<br/>任务调度"]
     end
   end
 
@@ -95,6 +112,9 @@ flowchart LR
   ad -->|"armory 装配"| app
   app -.->|"日志（只读跟踪）"| ad
   app --> my & br & mq
+  app -->|"监听开关"| zk
+  app -->|"注册 Dubbo 服务"| nacos
+  xxl -->|"每 5 秒触发补偿任务"| app
   my -->|"binlog"| canal --> es
   llm <-->|"对话 / 向量 / 精排"| wk
   llm <-.->|"向量 / 精排"| gw
@@ -102,7 +122,7 @@ flowchart LR
 
 [看大图（PNG）](docs/diagrams/deploy.png)
 
-- 线上是一台 2 核 8G 的云服务器，Docker Compose 编排 17 个容器。图里省略了监控：Prometheus 抓 base-app 的 `/actuator/prometheus`，Grafana 经 `grafana.` 子站只给员工看。另外省略了 OpenAI 类奖品用的外部发放接口桩。
+- 线上是一台 2 核 8G 的云服务器，Docker Compose 编排 20 个常驻容器（另有 3 个一次性初始化任务：建 ES 索引、补建 xxl-job / Nacos 的库、预置 DCC 开关）。图里省略了监控：Prometheus 抓 base-app 的 `/actuator/prometheus`，Grafana 经 `grafana.` 子站只给员工看。另外省略了 OpenAI 类奖品用的外部发放接口桩。
 - 浏览器只连 Caddy。抽奖页要先在主站登录（共享 cookie，Caddy 用 `forward_auth` 校验）；抽奖、兑换接口直接转给 base-app，反馈转给 gateway。底座中间件不映射任何端口。
 - worker 调模型做对话、向量和精排；gateway 只在知识检索时调向量和精排。
 - agent-adapter 查底座的 MySQL（配置库 + 2 个分库，按用户路由到 4 张分表）、Redis、ES，并只读跟踪底座日志，还原每次抽奖走过的责任链和规则树。它自己的幂等表、票据表放在同一个 MySQL 实例里新建的 `agent_adapter` 库。ES 的数据由 canal 从 MySQL binlog 同步过去。

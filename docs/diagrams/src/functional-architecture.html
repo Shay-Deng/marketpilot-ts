@@ -20,14 +20,12 @@
   <div class="legend">
     <span><i class="sw" style="border-color:#3b6fc4;background:#e3edfc"></i>底座原有</span>
     <span><i class="sw" style="border-color:#dd7a17;background:#ffedd9"></i>MarketPilot 新增</span>
-    <span><i class="sw" style="border-color:#8aa4cc;background:#f4f7fb;border-style:dashed"></i>演示环境未部署</span>
   </div>
 </div>
 
 <div class="layer"><div class="lab">使用者</div><div class="body">
   <div class="box" style="flex:1"><b>抽奖用户 · 抽奖页 H5</b><span class="d">抽奖 · 签到返利 · 积分兑换 · 提反馈（"抽中了没到账""规则看不懂"）</span></div>
   <div class="box new" style="flex:1"><b>客服 / 运营 · MarketPilot 控制台</b><span class="d">排查演示 · 工单 · 活动配置 · 知识库 · 运营统计 · 排查记录 · 评测结果</span></div>
-  <div class="box plan" style="flex:0.7"><b>运营 · 运营平台<span class="tag p">未部署</span></b><span class="d">手工配置活动与策略</span></div>
   <div class="box" style="flex:0.6"><b>员工 · 监控面板</b><span class="d">Grafana 看底座指标</span></div>
 </div></div>
 <div class="conn"><div class="arrow-d" style="flex:1">用户反馈生成工单　·　员工在控制台发起排查、审批补发、提交配置需求</div></div>
@@ -94,7 +92,7 @@
   <div class="box new" style="flex:2"><b>读端口</b><span class="d">活动 / 策略配置 · 抽奖单 · 中奖记录 · 账户额度 · 库存（库 + Redis）· 发奖任务 · 队列状态<br>抽奖决策（解析底座日志还原责任链 / 规则树）· ES 抽奖明细与统计</span></div>
   <div class="box new" style="flex:1.3"><b>命令网关</b><span class="d">补发奖品 REISSUE_AWARD<br>白名单 · 幂等表 · 验票 · 健康门禁 → 投递发奖消息 → 回读</span></div>
   <div class="box new" style="flex:1.3"><b>配置命令</b><span class="d">提交活动配置 SUBMIT_STRATEGY_CONFIG<br>受限账号写 9 张配置表 → 调装配接口 → 回读核对</span></div>
-  <div class="box new" style="flex:1"><b>演示支撑</b><span class="d">故障注入 F1～F7（下次注入前还原）<br>风控名单（模拟外部风控）· 新用户体验积分</span></div>
+  <div class="box new" style="flex:1"><b>演示支撑</b><span class="d">故障注入 F1～F7（下次注入前还原）<br>新用户体验积分（走底座返利消息入账）</span></div>
 </div></div>
 <div style="height:6px"></div>
 
@@ -104,7 +102,7 @@
     <div class="li b">点击抽奖 → 创建抽奖单</div>
     <div class="li b">过滤活动额度（总 / 月 / 日）· 扣 SKU 库存</div>
     <div class="li b">抽奖策略：责任链（黑名单、权重）→ 规则树（次数锁、库存、兜底）</div>
-    <div class="li b">扣奖品库存（Redis 预扣，延迟队列同步到库）</div>
+    <div class="li b">扣奖品库存（Redis 预扣 + 库存位锁防超卖）</div>
     <div class="li b">写中奖记录 + 发奖任务（同一事务）</div>
     <div class="li b">MQ 发奖 → 奖品发放（含外部接口）</div>
   </div>
@@ -120,14 +118,14 @@
     <div class="li b">活动 · SKU 商品 · 额度账户</div>
     <div class="li b">策略概率装配到 Redis</div>
     <div class="li b">奖品与规则配置（权重、次数锁、兜底）</div>
-    <div class="li plan">运营平台配置活动（未部署）</div>
   </div>
   <div class="col">
     <div class="cap b">任务与治理</div>
     <div class="li b">消息落库 + 补偿发送</div>
-    <div class="li b">库存消费 → 回写数据库</div>
-    <div class="li b">限流 · 熔断 · 降级开关</div>
-    <div class="li plan">xxl-job 定时补偿（未部署）</div>
+    <div class="li b">SKU 库存消费 → 回写数据库</div>
+    <div class="li b">xxl-job 每 5 秒调度，分布式锁互斥</div>
+    <div class="li b">DCC 动态开关：降级 · 限流（Zookeeper）</div>
+    <div class="li b">Dubbo RPC 对外接口（Nacos 注册）</div>
   </div>
 </div></div>
 
