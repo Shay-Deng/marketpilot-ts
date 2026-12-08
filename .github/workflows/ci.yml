@@ -49,6 +49,10 @@ jobs:
       - name: Eval gate
         run: pnpm eval:quick
 
+      # Copilot 评测门禁（plan-phase2.md M11）：Mock 模型跑 12 个用例（含故意犯错的剧本），3 轮内收敛率 ≥ 95%、结局 100% 符合预期、P0 为 0
+      - name: Copilot eval gate
+        run: pnpm eval:copilot
+
       # 知识检索评测门禁（plan-phase2.md M14）：内存库 + Mock 向量 / 精排，Recall@5 ≥ 0.9、答疑忠实率 ≥ 0.8
       - name: Knowledge eval gate
         run: pnpm eval:kb
