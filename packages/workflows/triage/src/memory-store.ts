@@ -1,5 +1,5 @@
 import type { MemberStatus, TriageLabel } from "@marketpilot/contracts";
-import type { CardRow, GroupRow, IncidentRow, IncidentStore, MemberRow } from "./store.js";
+import type { CardRow, GroupRow, IncidentRow, IncidentStore, MemberRow, ProbCheckVerdict } from "./store.js";
 
 // 内存版存储：单测和评测用；线上是 Postgres（apps/worker/src/db/incidents.ts）
 export class MemoryIncidentStore implements IncidentStore {
@@ -39,6 +39,10 @@ export class MemoryIncidentStore implements IncidentStore {
   async markBurst(key: string, at: string, reason: string) {
     const i = this.incidents.get(key);
     if (i && !i.burst) Object.assign(i, { burst: true, burstAt: at, burstReason: reason });
+  }
+  async markProbCheck(key: string, at: string, verdict: ProbCheckVerdict, detail: string) {
+    const i = this.incidents.get(key);
+    if (i) Object.assign(i, { probCheck: verdict, probCheckAt: at, probCheckDetail: detail });
   }
 
   async addMember(m: Omit<MemberRow, "rank">) {

@@ -112,7 +112,16 @@ export class TicketService {
     this.burst = new BurstWatcher({
       counter: this.counter,
       store: this.store,
-      onAlert: (a) => d.log("工单突发告警", { incidentKey: a.incidentKey, activityId: a.activityId, label: a.label, reason: a.decision.reason }),
+      onAlert: async (a) => {
+        d.log("工单突发告警", { incidentKey: a.incidentKey, activityId: a.activityId, label: a.label, reason: a.decision.reason });
+        // 结果不对的突发：做一次出奖分布检验（design §工作流③ 概率类投诉）；读底座失败只记日志，不影响告警
+        try {
+          const r = await this.engine?.onBurst(a.incidentKey);
+          if (r) d.log(r.verdict === "DEVIATED" ? "出奖分布偏离配置" : "出奖分布检验", { incidentKey: a.incidentKey, activityId: a.activityId, verdict: r.verdict, reason: r.reason });
+        } catch (err) {
+          d.log("出奖分布检验失败", { incidentKey: a.incidentKey, err: err instanceof Error ? err.message : String(err) });
+        }
+      },
     });
   }
 

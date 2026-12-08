@@ -1,5 +1,5 @@
 import type { GroupConclusion, GroupKind, MemberStatus, TriageLabel } from "@marketpilot/contracts";
-import type { CardRow, GroupRow, IncidentRow, IncidentStore, MemberRow } from "@marketpilot/triage";
+import type { CardRow, GroupRow, IncidentRow, IncidentStore, MemberRow, ProbCheckVerdict } from "@marketpilot/triage";
 import type pg from "pg";
 
 // 归并存储的 Postgres 实现（design.md §核心表 ticket_incident / incident_member）：
@@ -20,6 +20,9 @@ function incidentOf(r: Record<string, unknown>): IncidentRow {
     burst: r["burst"] as boolean,
     burstAt: isoOrNull(r["burst_at"]),
     burstReason: (r["burst_reason"] as string | null) ?? null,
+    probCheck: (r["prob_check"] as ProbCheckVerdict | null) ?? null,
+    probCheckAt: isoOrNull(r["prob_check_at"]),
+    probCheckDetail: (r["prob_check_detail"] as string | null) ?? null,
   };
 }
 
@@ -160,7 +163,10 @@ export class PgIncidentStore implements IncidentStore {
 
   async markBurst(key: string, at: string, reason: string) {
     await this.pool.query("UPDATE ticket_incident SET burst = true, burst_at = $2, burst_reason = $3 WHERE incident_key = $1 AND NOT burst", [key, at, reason]);
+  }  async markProbCheck(key: string, at: string, verdict: ProbCheckVerdict, detail: string) {
+    await this.pool.query("UPDATE ticket_incident SET prob_check = $2, prob_check_at = $3, prob_check_detail = $4 WHERE incident_key = $1", [key, verdict, at, detail]);
   }
+
 
   // rank 按挂靠顺序分配：锁住 incident 这一行再取下一个序号
   async addMember(m: Omit<MemberRow, "rank">) {

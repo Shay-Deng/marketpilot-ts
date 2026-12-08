@@ -436,6 +436,16 @@ const MIGRATIONS: { id: number; name: string; sql: string }[] = [
       ALTER TABLE ticket ADD COLUMN IF NOT EXISTS replied_at timestamptz;
     `,
   },
+  {
+    id: 11,
+    name: "draw distribution check on result-wrong bursts",
+    sql: `
+      -- 出奖分布检验（design §工作流③ 概率类投诉）：NORMAL / DEVIATED / INSUFFICIENT
+      ALTER TABLE ticket_incident ADD COLUMN IF NOT EXISTS prob_check text;
+      ALTER TABLE ticket_incident ADD COLUMN IF NOT EXISTS prob_check_at timestamptz;
+      ALTER TABLE ticket_incident ADD COLUMN IF NOT EXISTS prob_check_detail text;
+    `,
+  },
 ];
 
 export async function migrate(pool: pg.Pool): Promise<number[]> {

@@ -38,7 +38,7 @@ function snapOf(userId: string, orderId: string, delivered = false, draws: boole
   } as unknown as ChainSnapshot;
 }
 
-function setup(keys: Record<string, string>, opts: { sampleSize?: number; soloPerHour?: number } = {}) {
+function setup(keys: Record<string, string>, opts: { sampleSize?: number; soloPerHour?: number; port?: Partial<MarketingReadPort> } = {}) {
   const store = new MemoryIncidentStore();
   let now = T0;
   const runs: StartRcaRequest[] = [];
@@ -47,7 +47,7 @@ function setup(keys: Record<string, string>, opts: { sampleSize?: number; soloPe
   const engine = new IncidentEngine({
     store,
     ontology: {} as Ontology,
-    port: {} as MarketingReadPort,
+    port: (opts.port ?? {}) as MarketingReadPort,
     now: () => new Date(now),
     options: { sampleSize: opts.sampleSize ?? 200, ...(opts.soloPerHour ? { soloPerHour: opts.soloPerHour } : {}) },
     startRca: async (r) => {
@@ -271,6 +271,105 @@ describe("IncidentEngine", () => {
       await engine.onRunFinished("run-1", { status: "FAILED", report: null });
       expect((await store.getMember("tk-a"))!.status).toBe("MANUAL");
       expect((await store.getMember("tk-b"))!.status).toBe("GROUPED");
+    });
+  });
+
+  describe("概率类投诉（design §工作流③ 概率类投诉）", () => {
+    const prob = (t: TicketIn, text = "抽了十几次都是谢谢参与，这概率不对吧"): TicketIn => ({ ...t, ticketText: `用户 ${t.userId} 在活动 100301 反馈：${text}`, claim: text });
+    // 配置 60/30/9/1，n=1000；deviated 时二等奖只出了一半
+    const dist = (deviated: boolean, n = 1000) => async () => ({
+      dataAsOf: "2026-12-07T10:00:00Z",
+      activityId: "100301",
+      sampled: n,
+      excluded: 0,
+      cells: [
+        { awardId: "101", configuredRate: 0.6, drawn: deviated ? (n * 0.75) : n * 0.6 },
+        { awardId: "102", configuredRate: 0.3, drawn: deviated ? n * 0.15 : n * 0.3 },
+        { awardId: "103", configuredRate: 0.09, drawn: n * 0.09 },
+        { awardId: "104", configuredRate: 0.01, drawn: n * 0.01 },
+      ],
+    });
+
+    it("没有断点的概率质疑：代码直接答复，不起排查、不调模型", async () => {
+      const { engine, store, runs, ticket } = setup({ a: "NONE" });
+      await engine.attach(prob(ticket("a")));
+      const a = (await store.getMember("tk-a"))!;
+      expect(a.status).toBe("ANSWERED");
+      expect(a.expectedCode).toBe("PROBABILITY_NORMAL");
+      expect(runs).toHaveLength(0);
+    });
+
+    it("嘴上说概率、其实提到没到账：照旧单独排查", async () => {
+      const { engine, store, runs, ticket } = setup({ a: "NONE" });
+      await engine.attach(prob(ticket("a"), "概率太低就算了，抽中的 50 积分还没到账"));
+      expect((await store.getMember("tk-a"))!.status).toBe("SOLO");
+      expect(runs).toHaveLength(1);
+    });
+
+    it("有断点的概率质疑：按组排查，不走模板", async () => {
+      const { engine, store, runs, ticket } = setup({ a: STUCK });
+      await engine.attach(prob(ticket("a")));
+      expect((await store.getMember("tk-a"))!.status).toBe("GROUPED");
+      expect(runs).toHaveLength(1);
+    });
+
+    it("突发时分布正常：记下检验结果，继续模板答复", async () => {
+      const { engine, store, runs, ticket } = setup({ a: "NONE", b: "NONE" }, { port: { getDrawDistribution: dist(false) } });
+      await engine.attach(prob(ticket("a")));
+      const key = (await store.getMember("tk-a"))!.incidentKey;
+      const r = await engine.onBurst(key);
+      expect(r?.verdict).toBe("NORMAL");
+      expect((await store.getIncident(key))!.probCheck).toBe("NORMAL");
+      await engine.attach(prob(ticket("b")));
+      expect((await store.getMember("tk-b"))!.status).toBe("ANSWERED");
+      expect(runs).toHaveLength(0);
+    });
+
+    it("突发时分布偏离：之前的模板答复转人工，最近一个起高优先级排查，之后的恢复逐人排查", async () => {
+      const { engine, store, runs, ticket, advance } = setup({ a: "NONE", b: "NONE", c: "NONE" }, { port: { getDrawDistribution: dist(true) } });
+      await engine.attach(prob(ticket("a")));
+      advance(60_000);
+      await engine.attach(prob(ticket("b")));
+      const key = (await store.getMember("tk-a"))!.incidentKey;
+      const r = await engine.onBurst(key);
+      expect(r?.verdict).toBe("DEVIATED");
+      const inc = (await store.getIncident(key))!;
+      expect(inc.probCheck).toBe("DEVIATED");
+      expect(inc.probCheckDetail).toContain("102");
+      expect((await store.getMember("tk-a"))!.status).toBe("MANUAL");
+      expect((await store.getMember("tk-b"))!.status).toBe("SOLO");
+      expect(runs).toHaveLength(1);
+      expect(runs[0]!.rep.userId).toBe("b");
+      expect(runs[0]!.priority).toBe("high");
+      await engine.attach(prob(ticket("c")));
+      expect((await store.getMember("tk-c"))!.status).toBe("SOLO");
+    });
+
+    it("样本不足：不下结论，下次突发再查；查过正常或偏离的不重复查", async () => {
+      let n = 100;
+      const calls: number[] = [];
+      const port = {
+        getDrawDistribution: async () => {
+          calls.push(n);
+          return dist(false, n)();
+        },
+      };
+      const { engine, store, ticket } = setup({ a: "NONE" }, { port });
+      await engine.attach(prob(ticket("a")));
+      const key = (await store.getMember("tk-a"))!.incidentKey;
+      expect((await engine.onBurst(key))?.verdict).toBe("INSUFFICIENT");
+      n = 1000;
+      expect((await engine.onBurst(key))?.verdict).toBe("NORMAL");
+      expect(await engine.onBurst(key)).toBeNull();
+      expect(calls).toEqual([100, 1000]);
+    });
+
+    it("系统报错的突发不做分布检验", async () => {
+      const port = { getDrawDistribution: async () => { throw new Error("不该调"); } };
+      const { engine, store, ticket } = setup({ a: "NONE" }, { port });
+      await engine.attach(ticket("a", "SYSTEM_ERROR"));
+      const key = (await store.getMember("tk-a"))!.incidentKey;
+      expect(await engine.onBurst(key)).toBeNull();
     });
   });
 });

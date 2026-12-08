@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { GroupConclusion, GroupKind, MarketingReadPort, RcaReport, SubmitRunRequest, TriageLabel } from "@marketpilot/contracts";
-import { type BreakResult, type ChainSnapshot, findFirstBreak, type Ontology } from "@marketpilot/operators";
+import { type BreakResult, type ChainSnapshot, type DrawDistributionResult, findFirstBreak, type Ontology, testDrawDistribution } from "@marketpilot/operators";
+import { isProbabilityComplaint } from "./classify.js";
 import { groupOf, reissueTarget } from "./group.js";
 import { readChainSnapshot } from "./snapshot.js";
 import type { GroupRow, IncidentRow, IncidentStore, MemberRow } from "./store.js";
@@ -13,6 +14,8 @@ import type { GroupRow, IncidentRow, IncidentStore, MemberRow } from "./store.js
 //   5. 前 200 人当场分组下结论；其余进后台核对队列，限速核对，补发同样覆盖
 //   6. 没有断点的不共用结论（design §无断点的工单与人工队列）：对得上抽奖的逐人单独排查（每 incident 每小时上限），
 //      对不上任何抽奖的请用户在那次抽奖上反馈，超上限的转人工
+//   7. 概率类质疑（design §工作流③ 概率类投诉）：没有断点就按模板答复，不逐人排查；结果不对突发时做一次出奖分布检验，
+//      偏离了才恢复逐人排查
 
 export interface TicketIn {
   ticketId: string;
@@ -53,6 +56,9 @@ export function rcaInputOf(m: MemberRow, groupKey: string): SubmitRunRequest["in
     extracted: { userId: m.userId, activityId: m.activityId, claim: m.claim },
   };
 }
+
+// 概率类质疑、链路没有断点时的预期结果码（答复模板见 reply.ts）
+export const PROBABILITY_NORMAL = "PROBABILITY_NORMAL";
 
 export function soloKeyOf(ticketId: string, soloAt: string): string {
   return `solo-${ticketId}-${Date.parse(soloAt)}`;
@@ -156,6 +162,9 @@ export class IncidentEngine {
         burst: false,
         burstAt: null,
         burstReason: null,
+        probCheck: null,
+        probCheckAt: null,
+        probCheckDetail: null,
       };
       inc = await s.insertIncident(row);
       this.log("开 incident", { incidentKey: inc.incidentKey, activityId: t.activityId, label: t.label });
@@ -262,24 +271,59 @@ export class IncidentEngine {
       await s.updateMember(m.ticketId, { ...common, status: "NEED_DRAW", result: "时间窗里没有抽奖记录，请用户在那次抽奖上反馈", updatedAt: this.iso() });
       return;
     }
+    const inc = await s.getIncident(m.incidentKey);
+    // 概率类质疑：单人的几次抽奖证明不了概率对不对，链路又没有断点，按模板答复，不起排查、不调模型。
+    //   这个 incident 的出奖分布检验判了偏离之后，恢复逐人排查
+    if (isProbabilityComplaint(m.ticketText) && inc?.probCheck !== "DEVIATED") {
+      await s.updateMember(m.ticketId, { ...common, status: "ANSWERED", expectedCode: PROBABILITY_NORMAL, result: "概率类质疑：链路核对没有断点，按模板答复，不起排查", updatedAt: this.iso() });
+      return;
+    }
     const now = this.now();
     const used = await s.countSolo(m.incidentKey, new Date(now.getTime() - 60 * MINUTE).toISOString());
     if (used >= this.o.soloPerHour) {
       await s.updateMember(m.ticketId, { ...common, status: "MANUAL", result: `本 incident 一小时内已单独排查 ${used} 次，超出上限，转人工`, updatedAt: this.iso() });
       return;
     }
-    const soloAt = now.toISOString();
-    // 先占额度再起 run：并发时宁可少起，不多起
-    await s.updateMember(m.ticketId, { ...common, status: "SOLO", soloAt, runId: null, result: null, updatedAt: soloAt });
-    const inc = await s.getIncident(m.incidentKey);
+    await this.startSolo({ ...m, ...common }, inc?.burst ? "high" : "normal");
+  }
+
+  // 起一次单独排查：先占额度再起 run，并发时宁可少起，不多起；没起成就退回 PENDING，下一轮再试
+  private async startSolo(m: MemberRow, priority: "high" | "normal"): Promise<void> {
+    const s = this.d.store;
+    const soloAt = this.iso();
+    await s.updateMember(m.ticketId, { groupKey: m.groupKey, kind: m.kind, orderId: m.orderId, awardId: m.awardId, mismatches: m.mismatches, status: "SOLO", soloAt, runId: null, result: null, expectedCode: null, updatedAt: soloAt });
     try {
-      const runId = await this.d.startRca({ incidentKey: m.incidentKey, groupKey: m.groupKey ?? "NONE", rep: m, attempt: 1, priority: inc?.burst ? "high" : "normal", solo: { soloAt } });
+      const runId = await this.d.startRca({ incidentKey: m.incidentKey, groupKey: m.groupKey ?? "NONE", rep: m, attempt: 1, priority, solo: { soloAt } });
       await s.updateMember(m.ticketId, { runId });
       this.log("无断点，单独排查", { ticketId: m.ticketId, runId });
     } catch (err) {
       await s.updateMember(m.ticketId, { status: "PENDING", soloAt: null, updatedAt: this.iso() });
       throw err;
     }
+  }
+
+  // 结果不对的突发（design §工作流③ 概率类投诉）：读该活动最近 60 分钟的出奖分布，和配置概率做卡方检验，全程不调模型
+  //   偏离：之前按模板答复的概率类质疑转人工复核，最近一个起高优先级排查；之后进来的概率类质疑恢复逐人排查
+  //   样本不足：不下结论，下次突发再查；查过正常或偏离的不重复查
+  async onBurst(incidentKey: string): Promise<DrawDistributionResult | null> {
+    const s = this.d.store;
+    const inc = await s.getIncident(incidentKey);
+    if (!inc || inc.label !== "RESULT_WRONG" || (inc.probCheck !== null && inc.probCheck !== "INSUFFICIENT")) return null;
+    const now = this.now();
+    const window = { from: new Date(now.getTime() - 60 * MINUTE).toISOString(), to: now.toISOString() };
+    const dist = await this.d.port.getDrawDistribution({ activityId: inc.activityId, window });
+    const r = testDrawDistribution(dist.cells);
+    const detail = dist.excluded > 0 ? `${r.reason}；另有 ${dist.excluded} 次被责任链接管，不参与统计` : r.reason;
+    await s.markProbCheck(incidentKey, now.toISOString(), r.verdict, detail);
+    this.log("出奖分布检验", { incidentKey, verdict: r.verdict, detail });
+    if (r.verdict !== "DEVIATED") return r;
+    const answered = (await s.membersOf(incidentKey, { statuses: ["ANSWERED"] })).filter((m) => m.expectedCode === PROBABILITY_NORMAL).sort((a, b) => b.rank - a.rank);
+    const [latest, ...earlier] = answered;
+    for (const m of earlier) {
+      await s.updateMember(m.ticketId, { status: "MANUAL", result: "出奖分布检验偏离配置：之前的模板答复需要人工复核", updatedAt: this.iso() });
+    }
+    if (latest) await this.startSolo(latest, "high");
+    return r;
   }
 
   // 按组结论处理一个已核对的人

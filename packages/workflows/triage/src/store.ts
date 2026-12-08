@@ -14,7 +14,13 @@ export interface IncidentRow {
   burst: boolean;
   burstAt: string | null;
   burstReason: string | null;
+  // 出奖分布检验（design §工作流③ 概率类投诉）：结果不对的突发时做一次；样本不足的下次突发再查
+  probCheck: ProbCheckVerdict | null;
+  probCheckAt: string | null;
+  probCheckDetail: string | null;
 }
+
+export type ProbCheckVerdict = "NORMAL" | "DEVIATED" | "INSUFFICIENT";
 
 export interface MemberRow {
   incidentKey: string;
@@ -85,6 +91,7 @@ export interface IncidentStore {
   // 安静超过时限的关掉，返回关掉的 key
   closeQuietIncidents(quietSince: string, at: string): Promise<string[]>;
   markBurst(incidentKey: string, at: string, reason: string): Promise<void>;
+  markProbCheck(incidentKey: string, at: string, verdict: ProbCheckVerdict, detail: string): Promise<void>;
 
   // 按 ticketId 幂等；rank 由存储按挂靠顺序分配
   addMember(m: Omit<MemberRow, "rank">): Promise<MemberRow>;

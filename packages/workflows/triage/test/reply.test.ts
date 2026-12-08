@@ -23,6 +23,13 @@ describe("给用户的答复", () => {
     for (const code of ["SOLD_OUT_FALLBACK", "BLACKLIST_TAKEOVER", "RISK_LIST_TAKEOVER", "SOMETHING_NEW"]) expect(answered(code).reply).toBe(answered(null).reply);
   });
 
+  it("概率类质疑：说明每次按配置概率独立随机，不说内部环节", () => {
+    const r = answered("PROBABILITY_NORMAL");
+    expect(r.state).toBe("ANSWERED");
+    expect(r.reply).toContain("概率");
+    expect(r.reply).not.toMatch(INTERNAL);
+  });
+
   it("次数锁：告诉用户继续抽奖可以解锁；待发放：只说正在发放", () => {
     expect(answered("QUOTA_LOCK_FALLBACK").reply).toContain("解锁");
     expect(answered("AWARD_ON_HOLD").reply).toContain("发放中");

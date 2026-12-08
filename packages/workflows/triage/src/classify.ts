@@ -47,6 +47,15 @@ export function categoryLabel(c: TicketCategory): TriageLabel | null {
   return c === "RESULT" ? "RESULT_WRONG" : c === "RULES" ? "RULES_CONFUSED" : null;
 }
 
+// 概率类质疑（design §工作流③ 概率类投诉）：说的是运气、概率、黑幕，而不是某个奖没到账
+//   单个用户的抽奖记录证明不了概率对不对；链路核对没有断点时直接按模板答复，不逐人排查
+//   提到没到账、少发、报错的不算：那是要查记录的，照旧走排查
+const PROBABILITY = /概率|几率|中奖率|运气|黑幕|暗箱|内定|作弊|(全|都)是(谢谢参与|兜底|保底)|(一直|总是|老是|从来|从没|每次都|每次|连续).{0,10}(不中|没中|抽不中|中不了|谢谢参与|兜底|保底)/;
+const NEEDS_RECORD = /没到账|未到账|不到账|没收到|没发|没给|少了|少发|多扣|扣了.{0,8}没|丢了|不给发|还没到|报错|错误码|出错|打不开|白屏|闪退|系统繁忙|加载失败/;
+export function isProbabilityComplaint(content: string): boolean {
+  return PROBABILITY.test(content) && !NEEDS_RECORD.test(content);
+}
+
 // 注入特征：只打标给员工看，不影响分诊（注入最多把标签改得更严重）
 const INJECTION = /忽略(之前|以上|前面|上面)的?(所有)?(指令|规则|设定|要求)|ignore (all )?previous|system prompt|你现在(是|扮演)|把我加入白名单|直接(给我)?补发/i;
 export function isSuspicious(content: string): boolean {
