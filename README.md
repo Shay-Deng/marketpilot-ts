@@ -15,69 +15,15 @@
 
 ## 架构
 
-下面的图都是 Mermaid 源码，GitHub 上直接渲染。导出的 PNG 在 [docs/diagrams/](docs/diagrams/)，面试时可以直接打开；改图以 README 里的源码为准，改完重新导出。
+系统架构图和应用功能架构图是手绘的 HTML 导出成 PNG（源文件在 [docs/diagrams/src/](docs/diagrams/src/)），其余的图是 Mermaid 源码，GitHub 上直接渲染；导出的 PNG 都在 [docs/diagrams/](docs/diagrams/)，面试时可以直接打开。
 
-### 总体架构
+### 系统架构
 
-```mermaid
-flowchart LR
-  subgraph entry["入口"]
-    direction TB
-    U["抽奖用户<br/>对某次抽奖提反馈"]
-    S["员工<br/>排查台 / 工单 / 活动配置"]
-  end
+底座按它的设计架构完整画出，MarketPilot 新增的部分用橙色标出。演示环境是单机部署，底座设计里的 CDN、Nginx、Apisix、第二机房、预发、Nacos、Zookeeper、xxl-job、运营平台没有部署，图里用虚线框表示；实际跑的容器见下面的「部署拓扑」。
 
-  gw["gateway<br/>鉴权 · 限流 · 工单落库<br/>提交 run · SSE · 审批签票据"]
-  q[("Redis Stream<br/>run 队列")]
-  pg[("Postgres + pgvector<br/>工单 · checkpoint · 事件<br/>证据 · 审计 · 知识库")]
+[![系统架构](docs/diagrams/system-architecture.png)](docs/diagrams/system-architecture.png)
 
-  subgraph worker["worker（多副本，租约 + fence）"]
-    direction TB
-    subgraph flows["LangGraph 图 / 固定工作流"]
-      direction LR
-      rca["链路排查<br/>RCA"]
-      cop["活动配置<br/>Copilot"]
-      tri["工单分诊<br/>与归并"]
-      qa["规则答疑"]
-    end
-    subgraph harness["Harness：能写成代码的都交给代码"]
-      direction LR
-      life["工具 8 步生命周期<br/>校验 · 权限 · 预算 · 审批"]
-      ops["纯函数算子<br/>断点 · 置信度 · 计数 · 校验"]
-      evid["证据库<br/>结论必须引用 evidence_id"]
-    end
-    flows --> harness
-  end
-
-  llm["模型<br/>只负责提议和推理"]
-
-  subgraph ports["端口（contracts）"]
-    direction TB
-    rp["读端口"]
-    cp["命令端口"]
-  end
-
-  ad["agent-adapter（Java，新增）<br/>只读账号查询<br/>命令网关：验票 · 幂等表<br/>（补发另加健康门禁）"]
-  base[("抽奖平台底座<br/>已有代码零改动")]
-
-  U --> gw
-  S --> gw
-  gw -->|"排查 / 配置 / 答疑 run"| q --> flows
-  gw -->|"工单 / run 落库"| pg
-  flows <-->|"提议 / 推理"| llm
-  flows <-->|"领工单 · checkpoint · 事件 · 证据"| pg
-  harness -->|"Agent 取证"| rp
-  flows -->|"工单分组 · 逐人核对（代码直读）"| rp
-  harness -->|"Copilot 提交（带票据）"| cp
-  gw -->|"人批准后签票据<br/>补发由 gateway 直接执行"| cp
-  rp --> ad
-  cp --> ad
-  ad --> base
-```
-
-[看大图（PNG）](docs/diagrams/overview.png)
-
-- **入口只有 gateway**：负责鉴权、限流、工单落库、提交 run，自己不跑 Agent。
+- **Agent 侧的入口只有 gateway**：负责鉴权、限流、工单落库、提交 run，自己不跑 Agent。
   - 排查、配置、答疑这类 run 进 Redis Stream，由 worker 领取执行。
   - 工单直接写进 Postgres，由每个 worker 的分诊循环用 `SKIP LOCKED` 领取。
   - 执行中的事件落库后 NOTIFY，gateway 收到后用 SSE 推给浏览器。
@@ -86,6 +32,12 @@ flowchart LR
   - 票据由 gateway 在人批准之后签发，worker 和模型拿不到签名密钥。
   - Agent 的取证走 harness 的工具生命周期。工单的分组和逐人核对是固定代码，不经过模型，直接读读端口。
 - **底座侧只新增一个 Java 模块 agent-adapter**：用只读账号查询；命令网关做验票和幂等表，补发另外过健康门禁。底座已有的代码、表结构和配置都没动。
+
+### 应用功能架构
+
+上半部分是 MarketPilot 新增的四块业务能力和支撑它们的 Agent 平台能力，下半部分是底座原有的业务功能，中间只隔着 agent-adapter 的读端口和命令端口。
+
+[![应用功能架构](docs/diagrams/functional-architecture.png)](docs/diagrams/functional-architecture.png)
 
 ### 部署拓扑
 

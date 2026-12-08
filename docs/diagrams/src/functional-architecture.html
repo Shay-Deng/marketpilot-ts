@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh"><head><meta charset="utf-8"><link rel="stylesheet" href="common.css">
+<style>
+.col { display:flex; flex-direction:column; gap:6px; flex:1; }
+.col > .box { flex: none; }
+.cap { border-radius:6px; padding:6px; text-align:center; font-weight:700; font-size:15px; color:#fff; background:#dd7a17; }
+.cap.b { background:#3b6fc4; }
+.flow { font-size:12.5px; color:#3e4c59; line-height:1.7; text-align:left; }
+.li { border:1.5px solid #e9b98a; background:#fff; border-radius:5px; padding:4px 8px; font-size:12.5px; text-align:center; }
+.li.b { border-color:#9fb8e2; }
+.li.plan { border-style:dashed; border-color:#8aa4cc; color:#7b8794; background:#f4f7fb; }
+</style></head>
+<body><div id="page">
+
+<div class="head">
+  <div>
+    <h1>MarketPilot 应用功能架构</h1>
+    <div class="sub">上面是 MarketPilot 新增的四块业务能力和支撑它们的 Agent 平台能力；下面是抽奖平台底座原有的业务功能，两者只经 agent-adapter 的读端口、命令端口相连</div>
+  </div>
+  <div class="legend">
+    <span><i class="sw" style="border-color:#3b6fc4;background:#e3edfc"></i>底座原有</span>
+    <span><i class="sw" style="border-color:#dd7a17;background:#ffedd9"></i>MarketPilot 新增</span>
+    <span><i class="sw" style="border-color:#8aa4cc;background:#f4f7fb;border-style:dashed"></i>演示环境未部署</span>
+  </div>
+</div>
+
+<div class="layer"><div class="lab">使用者</div><div class="body">
+  <div class="box" style="flex:1"><b>抽奖用户 · 抽奖页 H5</b><span class="d">抽奖 · 签到返利 · 积分兑换 · 提反馈（"抽中了没到账""规则看不懂"）</span></div>
+  <div class="box new" style="flex:1"><b>客服 / 运营 · MarketPilot 控制台</b><span class="d">排查演示 · 工单 · 活动配置 · 知识库 · 运营统计 · 排查记录 · 评测结果</span></div>
+  <div class="box plan" style="flex:0.7"><b>运营 · 运营平台<span class="tag p">未部署</span></b><span class="d">手工配置活动与策略</span></div>
+  <div class="box" style="flex:0.6"><b>员工 · 监控面板</b><span class="d">Grafana 看底座指标</span></div>
+</div></div>
+<div class="conn"><div class="arrow-d" style="flex:1">用户反馈生成工单　·　员工在控制台发起排查、审批补发、提交配置需求</div></div>
+
+<div class="layer"><div class="lab">业务<br>能力</div><div class="body">
+  <div class="col">
+    <div class="cap">抽奖链路排查 Agent（RCA）</div>
+    <div class="li">工单信息抽取（用户、时间、现象）</div>
+    <div class="li">基线取证：沿抽奖链路 8 个阶段并发读</div>
+    <div class="li">代码按不变量定位第一个断点</div>
+    <div class="li">模型提假设 ⇄ 选取证点（最多 8 轮）</div>
+    <div class="li">报告必须引用证据，引用校验不过不下结论</div>
+    <div class="li">证据分级定置信度（代码算）</div>
+    <div class="li">绑定补发对象 → 人工审批 → 命令网关补发</div>
+  </div>
+  <div class="col">
+    <div class="cap">工单分诊与归并</div>
+    <div class="li">一次隔离抽取，分成 4 类标签</div>
+    <div class="li">系统报错兜底进人工队列</div>
+    <div class="li">同类工单归并成一个 incident</div>
+    <div class="li">按底座记录分组，每组一个代表排查</div>
+    <div class="li">其余组员由代码逐人核对、按人补发</div>
+    <div class="li">窗口计数 · 突发检测 · 紧急程度（代码算）</div>
+    <div class="li">人工队列：直接回复 / 发起单独排查</div>
+  </div>
+  <div class="col">
+    <div class="cap">活动配置 Copilot</div>
+    <div class="li">一句话需求 → 活动方案</div>
+    <div class="li">缺信息时反问补齐</div>
+    <div class="li">确定性校验：Schema · 概率和 · 最坏成本 · 规则树</div>
+    <div class="li">成本模拟</div>
+    <div class="li">运行中活动的变更分级</div>
+    <div class="li">网关试执行 → 人工批准</div>
+    <div class="li">写入底座 → 装配 → 回读核对</div>
+  </div>
+  <div class="col">
+    <div class="cap">知识检索与规则答疑</div>
+    <div class="li">知识源：活动规则 · 配置字典 · 故障码</div>
+    <div class="li">底座代码摘要 · 历史结案报告</div>
+    <div class="li">按文档类型切分 · 增量更新</div>
+    <div class="li">三路召回 · RRF 融合 · 精排</div>
+    <div class="li">只依据检索到的条款作答，注明出处</div>
+    <div class="li">引用校验：条款须在本次检索结果里，不过就回条款原文</div>
+    <div class="li">一条条款都没检索到：转人工客服</div>
+  </div>
+</div></div>
+<div style="height:6px"></div>
+
+<div class="layer"><div class="lab">Agent<br>平台<br>能力</div><div class="body" style="flex-direction:column;gap:8px">
+  <div class="row">
+    <div class="box new"><b>任务与执行</b><span class="d">提交 run · Redis Stream 队列（普通 / 高优）<br>租约 + fence · 断点恢复不重复副作用 · 取消</span></div>
+    <div class="box new"><b>工具调用生命周期</b><span class="d">参数校验 → 权限 → 顺序检查 → 预算与循环检测<br>→ 审批 → 执行 → 结果处理 → 记录；错误当结果返回</span></div>
+    <div class="box new"><b>安全与审批</b><span class="d">三层权限（代码判断）· 人工审批<br>HMAC 票据一票一用 · 脱敏 · 密钥只在环境变量</span></div>
+  </div>
+  <div class="row">
+    <div class="box new"><b>证据与上下文</b><span class="d">证据库 + evidence_id 引用 · 分层上下文<br>压缩防丢否定词 · 结果截断外置</span></div>
+    <div class="box new"><b>模型接入</b><span class="d">OpenAI 兼容接口 · 主备切换 · 重试熔断<br>对话 / 向量 / 精排 · 测试用 Mock 模型</span></div>
+    <div class="box new"><b>可观测与评测</b><span class="d">SSE 事件流 · 排查过程回放 · 深度健康检查<br>故障注入评测集 · P0 规则 · 回归门禁</span></div>
+  </div>
+</div></div>
+<div class="conn"><div class="arrow-d" style="flex:1">只经两个端口访问底座：读端口只读；命令端口必须带人工审批后签发的票据</div></div>
+
+<div class="layer"><div class="lab">底座<br>接入<br>（新增）</div><div class="body">
+  <div class="box new" style="flex:2"><b>读端口</b><span class="d">活动 / 策略配置 · 抽奖单 · 中奖记录 · 账户额度 · 库存（库 + Redis）· 发奖任务 · 队列状态<br>抽奖决策（解析底座日志还原责任链 / 规则树）· ES 抽奖明细与统计</span></div>
+  <div class="box new" style="flex:1.3"><b>命令网关</b><span class="d">补发奖品 REISSUE_AWARD<br>白名单 · 幂等表 · 验票 · 健康门禁 → 投递发奖消息 → 回读</span></div>
+  <div class="box new" style="flex:1.3"><b>配置命令</b><span class="d">提交活动配置 SUBMIT_STRATEGY_CONFIG<br>受限账号写 9 张配置表 → 调装配接口 → 回读核对</span></div>
+  <div class="box new" style="flex:1"><b>演示支撑</b><span class="d">故障注入 F1～F7（下次注入前还原）<br>风控名单（模拟外部风控）· 新用户体验积分</span></div>
+</div></div>
+<div style="height:6px"></div>
+
+<div class="layer"><div class="lab">底座<br>业务<br>功能</div><div class="body">
+  <div class="col" style="flex:1.25">
+    <div class="cap b">抽奖执行链路</div>
+    <div class="li b">点击抽奖 → 创建抽奖单</div>
+    <div class="li b">过滤活动额度（总 / 月 / 日）· 扣 SKU 库存</div>
+    <div class="li b">抽奖策略：责任链（黑名单、权重）→ 规则树（次数锁、库存、兜底）</div>
+    <div class="li b">扣奖品库存（Redis 预扣，延迟队列同步到库）</div>
+    <div class="li b">写中奖记录 + 发奖任务（同一事务）</div>
+    <div class="li b">MQ 发奖 → 奖品发放（含外部接口）</div>
+  </div>
+  <div class="col">
+    <div class="cap b">积分执行链路</div>
+    <div class="li b">签到返利 · 行为返利</div>
+    <div class="li b">返利入账：抽奖次数 / 积分</div>
+    <div class="li b">积分兑换抽奖 SKU</div>
+    <div class="li b">积分账户调整（MQ 回执）</div>
+  </div>
+  <div class="col">
+    <div class="cap b">活动与策略</div>
+    <div class="li b">活动 · SKU 商品 · 额度账户</div>
+    <div class="li b">策略概率装配到 Redis</div>
+    <div class="li b">奖品与规则配置（权重、次数锁、兜底）</div>
+    <div class="li plan">运营平台配置活动（未部署）</div>
+  </div>
+  <div class="col">
+    <div class="cap b">任务与治理</div>
+    <div class="li b">消息落库 + 补偿发送</div>
+    <div class="li b">库存消费 → 回写数据库</div>
+    <div class="li b">限流 · 熔断 · 降级开关</div>
+    <div class="li plan">xxl-job 定时补偿（未部署）</div>
+  </div>
+</div></div>
+
+</div></body></html>
