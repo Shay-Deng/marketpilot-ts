@@ -2227,4 +2227,7 @@ node scripts/accept-knowledge.mjs https://marketpilotai.top/api "$STAFF"
 - `pnpm test`、`pnpm lint`、`pnpm typecheck` 通过；`java/agent-adapter` 的 `mvn test` 通过。
 - 本机真实底座：活动 100301 最近一周 9,999 次默认抽奖（另有 243 次被黑名单、权重接管）。检验结果"出奖分布和配置一致"，χ²=11.2、自由度 6、p=0.083。把二等奖实际出奖减半再算：判偏离，p=4.2e-12，指出奖品 102 配置 3.1%、实际 1.7%。
 - 本机重建 worker、gateway：迁移 11 已应用，三个容器 healthy。
-- 线上还没部署：要重建 agent-adapter、worker、gateway 三个镜像。
+- 线上已部署（2026-12-08，版本 9665ca0）：重建 agent-adapter、worker、gateway，迁移 11 已应用，容器全部 healthy。
+  - 线上新接口：活动 100301 有 730 次默认抽奖（5 次被责任链接管），检验"出奖分布和配置一致"，χ²=4.5、自由度 6、p=0.61。
+  - `accept-prod.sh` 全部通过：worker 被 SIGTERM 后由另一台接手，fence 1 → 2，结论 ROOT_CAUSE_FOUND，工具没有重复执行。
+  - 概率类投诉的突发路径没有在线上压测（按约定不做线上压测），由单测和本机真实底座覆盖。
