@@ -291,9 +291,9 @@ describe("读端口工具", () => {
     },
   } as unknown as MarketingReadPort;
 
-  it("14 个方法都包成 name@v1 只读工具", () => {
+  it("15 个方法都包成 name@v1 只读工具", () => {
     const tools = createReadPortTools(port);
-    expect(tools).toHaveLength(14);
+    expect(tools).toHaveLength(15);
     expect(tools.every((t) => t.risk === "read" && t.version === 1 && t.idempotent)).toBe(true);
   });
 

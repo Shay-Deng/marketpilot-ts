@@ -709,6 +709,43 @@ public class ReadService {
                 + " where activity_id = ? and award_time >= ? and award_time < ?" + extra, String.class, aid, f, t);
     }
 
+    // 活动维度的出奖分布（design §工作流③ 概率类投诉）：配置概率读 strategy_award.award_rate；
+    // 实际出奖只统计责任链走默认抽奖（DEFAULT）的抽奖，按规则树接管前按概率抽中的奖品（chain_award_id）计数。
+    // 次数锁、库存不足走兜底是规则树的正常行为，不算概率偏离；黑名单、权重接管的抽奖不按全量概率表抽，计入 excluded
+    public Map<String, Object> drawDistribution(String activityId, String from, String to) {
+        long aid = Long.parseLong(activityId);
+        Activity act = activity(activityId);
+        Map<Integer, Long> drawn = new HashMap<>();
+        long sampled = 0;
+        long excluded = 0;
+        for (Map<String, Object> r : own.jdbc().queryForList(
+                "select chain_node, chain_award_id, count(*) as n from agent_draw_decision "
+                        + "where activity_id = ? and draw_time >= ? and draw_time < ? group by chain_node, chain_award_id",
+                aid, base.local(from), base.local(to))) {
+            long n = ((Number) r.get("n")).longValue();
+            Object award = r.get("chain_award_id");
+            if ("DEFAULT".equals(r.get("chain_node")) && award != null) {
+                drawn.merge(((Number) award).intValue(), n, Long::sum);
+                sampled += n;
+            } else {
+                excluded += n;
+            }
+        }
+        List<Map<String, Object>> cells = new ArrayList<>();
+        for (Map<String, Object> a : base.config().queryForList(
+                "select award_id, award_rate from strategy_award where strategy_id = ? order by sort, award_id", act.strategyId())) {
+            int awardId = ((Number) a.get("award_id")).intValue();
+            cells.add(ordered("awardId", String.valueOf(awardId), "configuredRate", ((Number) a.get("award_rate")).doubleValue(),
+                    "drawn", drawn.getOrDefault(awardId, 0L)));
+            drawn.remove(awardId);
+        }
+        // 抽中了配置里没有的奖品：配置概率记 0，检验会直接判偏离
+        for (Map.Entry<Integer, Long> e : drawn.entrySet()) {
+            cells.add(ordered("awardId", String.valueOf(e.getKey()), "configuredRate", 0.0, "drawn", e.getValue()));
+        }
+        return ordered("dataAsOf", now(), "activityId", activityId, "sampled", sampled, "excluded", excluded, "cells", cells);
+    }
+
     public Map<String, Object> opsEvents(String activityId, String from, String to) {
         List<Map<String, Object>> events = new ArrayList<>();
         for (Map<String, Object> e : own.jdbc().queryForList(

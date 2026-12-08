@@ -8,6 +8,7 @@ import {
   type AwardRecordResult,
   type AwardTaskResult,
   type ChainDecisionResult,
+  type DrawDistributionResult,
   type MarketingReadPort,
   type OpsEventsResult,
   PortError,
@@ -195,5 +196,12 @@ export class FakeReadPort implements MarketingReadPort {
   async getOpsEvents(q: ActivityWindowQuery): Promise<OpsEventsResult> {
     this.checkActivity(q.activityId);
     return { dataAsOf: this.d.dataAsOf, events: this.d.opsEvents.filter((e) => inWindow(e.at, q.window)) };
+  }
+
+  // 仿真器不模拟概率：场景没给出奖分布时返回空样本（检验会判样本不足）
+  async getDrawDistribution(q: ActivityWindowQuery): Promise<DrawDistributionResult> {
+    this.checkActivity(q.activityId);
+    const d = this.d.drawDistribution ?? { sampled: 0, excluded: 0, cells: [] };
+    return { dataAsOf: this.d.dataAsOf, activityId: q.activityId, ...d };
   }
 }

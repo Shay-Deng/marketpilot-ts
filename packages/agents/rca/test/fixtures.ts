@@ -155,6 +155,10 @@ export function stubPort(s: ChainSnapshot, o: StubOptions = {}): MarketingReadPo
       hit("getOpsEvents");
       return { ...d, events: o.ops ?? [] };
     },
+    async getDrawDistribution() {
+      hit("getDrawDistribution");
+      return { ...d, activityId: "100301", sampled: 0, excluded: 0, cells: [] };
+    },
   };
 }
 

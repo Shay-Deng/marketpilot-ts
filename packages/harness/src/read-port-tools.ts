@@ -8,7 +8,7 @@ import {
 } from "@marketpilot/contracts";
 import type { AnyTool } from "./registry.js";
 
-// 把读端口的 14 个方法包成 name@v1 工具（design.md §为什么不让模型直接写 SQL：参数化查询模板）
+// 把读端口的 15 个方法包成 name@v1 工具（design.md §为什么不让模型直接写 SQL：参数化查询模板）
 // 读到的原始记录是 L1 背景证据；断点、关联等更高等级的证据由算子产生
 
 const DESCRIPTIONS: Record<ReadPortMethod, string> = {
@@ -26,6 +26,7 @@ const DESCRIPTIONS: Record<ReadPortMethod, string> = {
   getAwardHold: "S6 查高价值奖品的待发放复核记录",
   getStageStats: "查同时段同阶段的聚合：多少用户在这个阶段出现异常",
   getOpsEvents: "查运维事件：消费者上下线、人工改库存、配置变更、活动开放与装配",
+  getDrawDistribution: "查活动在时间窗里的出奖分布（默认抽奖、规则树接管前）和每个奖品的配置概率，用于判断概率表是否出问题",
 };
 
 // 结果里各类记录的条数，用于摘要

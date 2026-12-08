@@ -61,5 +61,7 @@ export interface FakeDataset {
   riskList: { userId: string; level: "LOW" | "MEDIUM" | "MEDIUM_HIGH" | "HIGH"; listedAt: string; reason: string }[];
   blacklist: string[];
   opsEvents: OpsEvent[];
+  // 出奖分布（design §工作流③ 概率类投诉）：仿真器不模拟概率，场景需要时自己给；不给就是没有样本
+  drawDistribution?: { sampled: number; excluded: number; cells: { awardId: string; configuredRate: number; drawn: number }[] };
   expected: ScenarioAnswer;
 }

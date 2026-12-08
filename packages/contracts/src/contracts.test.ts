@@ -296,8 +296,8 @@ describe("RcaReport", () => {
 });
 
 describe("读端口 schema 表", () => {
-  it("14 个方法都登记了入参和出参 schema", () => {
-    expect(READ_PORT_METHODS).toHaveLength(14);
+  it("15 个方法都登记了入参和出参 schema", () => {
+    expect(READ_PORT_METHODS).toHaveLength(15);
     for (const m of READ_PORT_METHODS) {
       expect(READ_PORT_SCHEMAS[m].input).toBeDefined();
       expect(READ_PORT_SCHEMAS[m].output).toBeDefined();

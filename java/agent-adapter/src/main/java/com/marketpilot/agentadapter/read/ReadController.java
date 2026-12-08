@@ -39,6 +39,7 @@ public class ReadController {
             case "getAwardHold" -> svc.awardHold(s(q, "userId"), s(q, "activityId"), from(q), to(q));
             case "getStageStats" -> svc.stageStats(s(q, "activityId"), s(q, "stage"), from(q), to(q));
             case "getOpsEvents" -> svc.opsEvents(s(q, "activityId"), from(q), to(q));
+            case "getDrawDistribution" -> svc.drawDistribution(s(q, "activityId"), from(q), to(q));
             default -> throw ApiException.invalid("未知的读方法 " + method);
         };
     }

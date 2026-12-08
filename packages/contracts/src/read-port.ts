@@ -317,6 +317,28 @@ export const OpsEventsResult = z.object({
 });
 export type OpsEventsResult = z.infer<typeof OpsEventsResult>;
 
+// 活动维度的出奖分布（design §工作流③ 概率类投诉）：和配置概率比对，判断概率表有没有出问题
+//   只统计责任链走默认抽奖（没被黑名单、权重接管）的抽奖，按规则树接管前按概率抽中的奖品计数；
+//   次数锁、库存不足走兜底是规则树的正常行为，不算概率偏离
+export const DrawDistributionCell = z.object({
+  awardId: Id,
+  // 配置概率（底座 strategy_award.award_rate）；之和不必是 1，按比例归一
+  configuredRate: z.number().min(0),
+  drawn: z.number().int().min(0),
+});
+export type DrawDistributionCell = z.infer<typeof DrawDistributionCell>;
+
+export const DrawDistributionResult = z.object({
+  dataAsOf: IsoDateTime,
+  activityId: Id,
+  // 参与统计的抽奖次数
+  sampled: z.number().int().min(0),
+  // 时间窗里被责任链接管、不参与统计的抽奖次数
+  excluded: z.number().int().min(0),
+  cells: z.array(DrawDistributionCell),
+});
+export type DrawDistributionResult = z.infer<typeof DrawDistributionResult>;
+
 // ---------- 端口接口 ----------
 
 // Agent 只依赖这个接口；具体实现由 adapter-fake / adapter-big-market 提供，在 apps/worker 注入
@@ -337,6 +359,7 @@ export interface MarketingReadPort {
   getAwardHold(q: UserScopeQuery): Promise<AwardHoldResult>;
   getStageStats(q: StageStatsQuery): Promise<StageStatsResult>;
   getOpsEvents(q: ActivityWindowQuery): Promise<OpsEventsResult>;
+  getDrawDistribution(q: ActivityWindowQuery): Promise<DrawDistributionResult>;
 }
 
 // 读端口方法的入参 / 出参 schema 表，harness 注册工具时按它做校验；工具名为 `${方法名}@v1`
@@ -355,6 +378,7 @@ export const READ_PORT_SCHEMAS = {
   getAwardHold: { input: UserScopeQuery, output: AwardHoldResult, stage: "S6" },
   getStageStats: { input: StageStatsQuery, output: StageStatsResult, stage: null },
   getOpsEvents: { input: ActivityWindowQuery, output: OpsEventsResult, stage: null },
+  getDrawDistribution: { input: ActivityWindowQuery, output: DrawDistributionResult, stage: null },
 } as const satisfies Record<
   keyof MarketingReadPort,
   { input: z.ZodType; output: z.ZodType; stage: StageId | null }
