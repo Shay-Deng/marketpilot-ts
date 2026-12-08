@@ -2069,3 +2069,63 @@ node scripts/accept-knowledge.mjs https://marketpilotai.top/api "$STAFF"
     - 第二张补发卡（10 人，都是验收注入卡住的测试用户）留着没批，和以前每次验收后的状态一样；演示时可以现场批。
 - 顺手修了 `accept-prod.sh` 的一个误报：用 `docker logs | grep -q` 找接手的 worker，日志大了以后 `grep -q` 提前退出、`docker logs` 收到 SIGPIPE，`pipefail` 下判成"没接手"。改成 `grep -F … >/dev/null`。
   - 另外这个脚本不能用 `ssh … 'bash -s' < accept-prod.sh` 跑：脚本里 `docker exec -i` 会把剩下的脚本当成 stdin 读掉，脚本在登录之后静默以 0 退出。要先把脚本放到服务器上，再 `bash scripts/accept-prod.sh <站点> <员工码> </dev/null`。
+
+## 底座补齐 Zookeeper / Nacos / xxl-job、补发只放行幂等奖品、架构图改版（2026-12-07）
+
+### 起因（用户审架构图时提出）
+- 架构图上的底座组件（Zookeeper、xxl-job、Nacos、Hystrix）有的没部署，有的实际不生效；图里还有 CDN、Apisix、Ingress / LVS / F5、双机房 02、预发，原版代码和 docker-compose 里都没有。面试被追问会穿帮。
+- 简历上的压测数字来自另一套代码（本地三机、Nginx + 两个节点、只有策略域的学习版），和线上演示的原版完整底座不是同一套，图上要分清。
+- 用户的决定：补发的幂等问题直接修；Zookeeper 也部署；Hystrix 已停更，图上看着改；风控 Agent 已砍，图上去掉；「双机房 01」改名「实例 1」；其余没有实物的组件看留不留，面向面试准备。
+
+### 做了什么
+- **补发只放行幂等的奖品类型**（agent-adapter `CommandService`，design.md §补偿动作）：
+  - 补发前按 `award_id` 查奖品配置的 `award_key`，不在白名单 `agent-adapter.reissue-award-keys` 里的直接拒绝（REJECTED，带原因），不发消息。
+  - 白名单默认只有 `user_credit_random`：积分发放是条件更新加回滚，重复消息不会多发。
+  - `openai_use_count` 每收到一条发奖消息就加一次额度，也不回写到账状态，补发可能和底座的补偿任务重复，所以不自动补发，提示人工核实。
+  - 新增 `ReissuePolicyTest`（积分放行、OpenAI 额度拒绝、奖品不存在、白名单为空）。
+- **底座补齐三个组件**（java/base-env/docker-compose.yml、docker-compose.base.yml、run-base.sh，design.md §部署）：
+  - Zookeeper 3.9：底座的 DCC 动态开关（`/big-market-dcc/config` 下的 degradeSwitch、rateLimiterSwitch）。一次性任务 `zk-init` 预置两个开关为 close，已有 open/close 的保留。
+  - Nacos 2.2.3（standalone，配置库 `nacos_config`）：底座的 Dubbo 服务注册上去，原来是 `dubbo.registry.address=N/A`。
+  - xxl-job-admin 2.4.1（库 `xxl_job`）：调度底座自带的三个任务：两个分库的 task 表补偿发消息、SKU 库存回写，每 5 秒一次，多实例靠 Redisson 锁互斥。
+  - 一次性任务 `base-ops-init`：库里没有 xxl_job / nacos 的表时，导入原版自带的 `xxl_job.sql`、`nacos.sql`；已有就跳过。
+  - Nacos 鉴权的三个值走环境变量（`NACOS_AUTH_TOKEN`、`NACOS_AUTH_IDENTITY_KEY/VALUE`，`.env.example` 已写明生成方法）。
+  - 常驻容器 17 → 20，另有 3 个一次性初始化任务（es-init、base-ops-init、zk-init）。
+- **Grafana 底座面板**加一张「底座定时任务（xxl-job 调度）」：三个任务每分钟执行次数和异常次数（Prometheus 指标 `SendMessageTaskJob_DB1/DB2_seconds_count`、`UpdateActivitySkuStockJob_seconds_count`）。本机实测每个任务每分钟 12 次。
+- **架构图改版**（docs/diagrams/src/*.html 和 PNG，design.md §一页纸、§总体架构）：
+  - 图例分三类：底座原有、MarketPilot 新增、压测环境专用（灰色）。Nginx 标「压测环境」，Caddy 标「演示环境」。
+  - 去掉 CDN、Apisix、Ingress / LVS / F5、双机房 02、预发、Hystrix、风控 Agent 和名单；「双机房 01」改为「实例 1」（无状态，靠分布式锁，可以水平加实例）。
+  - Zookeeper、Nacos、xxl-job 改为实线（已部署）；服务治理里的限流写明是 DCC rateLimiterSwitch 控制的 Guava RateLimiter。
+  - README 新增「两个环境」表（压测环境、演示环境各自的目的、代码、机器、入口、数字），部署拓扑图加上三个组件。
+- **简历文档**加「架构图追问准备」一节（13 个问答，覆盖两个环境、没有 Nginx / CDN / 双机房的原因、ZK 和 DCC、Hystrix、限流、xxl-job、补发和补偿的幂等、F1 丢消息、Nacos / Dubbo、分库）。
+
+### 和设计的偏离（原因）
+- **DCC 开关需要预置**：原版 `DCCValueBeanFactory` 第一次启动时节点不存在，会用 Curator 的默认数据（客户端 IP）创建节点；第二次启动读到的值是 IP，不等于 close，限流就被当成打开了。不改底座代码，所以用 `zk-init` 在底座启动前把两个开关写成 close。
+- **Hystrix 实际不生效**：底座只引了 hystrix-javanica，没有配切面（没有 `HystrixCommandAspect`），`@HystrixCommand` 不起作用。线上 7761 次抽奖、0 次降级。图上去掉 Hystrix，服务治理只写真正生效的（DCC 降级开关、限流）；面试口径如实说，并说明换成 Sentinel / Resilience4j 的思路。
+- **xxl-job 用原版种子配置**：`updateAwardStockJob` 在原版种子里是停用的，保持原样；控制台不对公网开放（能远程触发任务、改 GLUE 代码），只在容器网络内。
+- **OpenAI 额度奖品不补发**：之前补发对所有奖品类型都放行，现在按上面的白名单拒绝。设计里补发的前提本来就是"底座侧幂等"，这是把前提落到代码里，不算改设计。
+
+### 测试
+- Java：`ReissuePolicyTest` 4 条，agent-adapter 全部单测通过。
+- 本机完整栈（20 个常驻容器）：
+  - Dubbo 服务在 Nacos 上可见；xxl-job 执行器注册为 `http://base-app:9999/`，三个任务调度返回 200；底座启动日志里两个 DCC 开关读到 close。
+  - task 表里只有 completed 的任务，补偿任务上线后没有重发旧消息。
+  - 真实底座 F1～F7 回归全部通过，补发 DONE 和重复补发 ALREADY_DONE 都对。
+  - `accept-knowledge`、`accept-tickets`、`raffle-smoke`、`accept-copilot` 回归（结果见下方上线一节）。
+
+### 怎么验收
+- 本机：
+  - `docker compose --env-file .env.prod-local -f docker-compose.prod.yml -f docker-compose.base.yml ps`：20 个常驻容器 healthy / running，base-ops-init、zk-init、es-init 是 Exited (0)。
+  - `docker compose ... logs zk-init`：两个开关是 close（第一次是"设为 close"，以后是保留）。
+  - Grafana 底座面板最下面的「底座定时任务」图，三条线都在每分钟 12 左右，异常为 0。
+- 补发白名单：`cd java/agent-adapter && mvn -q test -Dtest=ReissuePolicyTest`，4 条通过。
+- 本机回归：`accept-knowledge`（重跑通过，第一次有 1 条模型没引用第 3 条，属于模型波动）、`accept-tickets`、`raffle-smoke`、`accept-copilot` 全部通过。
+
+### 上线（2026-12-07，已上线）
+- 部署版本 `7af038d`：重建 base-app、agent-adapter，`up -d` 拉起 Zookeeper、Nacos、xxl-job-admin 和两个一次性任务。服务器 `.env` 追加了三个 Nacos 鉴权值（随机生成，没打印；改之前备份为 `.env.bak-pre-nacos`）。
+- 一次性任务：base-ops-init 建了 `xxl_job`、`nacos_config` 两个库；zk-init 两个开关原来不存在，设为 close。底座启动日志读到两个开关都是 close。
+- 上线前核对过线上 task 表：两个分库全是 completed（315 + 286 条），补偿任务上线后没有可重发的旧消息。
+- 20 个常驻容器全部 healthy / running，可用内存从 3.2G 降到约 2.5G。
+- 线上验收：
+  - `accept-prod.sh`：就绪、401、租约接管（fence 1 → 3）、工具不重复执行、SSE 连续，全部通过；
+  - `raffle-smoke`：抽奖、反馈自动答复、同一次抽奖去重，全部通过；
+  - Dubbo 服务已注册到 Nacos，xxl-job 执行器 1 个在线，三个启用的任务都在调度，Prometheus 能查到执行次数。
