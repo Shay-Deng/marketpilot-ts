@@ -19,7 +19,7 @@
 
 ### 系统架构
 
-蓝色是底座原有的部分，橙色是 MarketPilot 新增的部分，灰色是压测环境专用的部分。底座按演示环境实际运行的样子画：Zookeeper（DCC 动态开关）、Nacos（Dubbo 注册中心）、xxl-job（补偿任务调度）都在运行。
+蓝色是抽奖平台底座，橙色是 MarketPilot Agent 层，灰色是压测环境专用的部分。底座按演示环境实际运行的样子画：Zookeeper（DCC 动态开关）、Nacos（Dubbo 注册中心）、xxl-job（补偿任务调度）都在运行。
 
 [![系统架构](docs/diagrams/system-architecture.png)](docs/diagrams/system-architecture.png)
 
@@ -31,11 +31,12 @@
 - **访问底座只经过两个端口**：读端口只读；命令端口必须带审批票据。
   - 票据由 gateway 在人批准之后签发，worker 和模型拿不到签名密钥。
   - Agent 的取证走 harness 的工具生命周期。工单的分组和逐人核对是固定代码，不经过模型，直接读读端口。
-- **底座侧只新增一个 Java 模块 agent-adapter**：用只读账号查询；命令网关做验票和幂等表，补发另外过健康门禁。底座已有的代码、表结构和配置都没动。
+- **底座侧只有一个 Java 模块 agent-adapter 对接**：用只读账号查询；命令网关做验票和幂等表，补发另外过健康门禁。底座已有的代码、表结构和配置都没动。
+- **一键降级也走命令网关**：运营统计页点降级，网关改底座的 DCC 降级开关，再用一次探针抽奖回读确认生效；降级期间整个控制台红框提示，5 分钟到点由定时任务自动恢复。
 
 ### 应用功能架构
 
-上半部分是 MarketPilot 新增的四块业务能力和支撑它们的 Agent 平台能力，下半部分是底座原有的业务功能，中间只隔着 agent-adapter 的读端口和命令端口。
+上半部分是 MarketPilot 的四块业务能力和支撑它们的 Agent 平台能力，下半部分是抽奖平台底座的业务功能，中间只隔着 agent-adapter 的读端口和命令端口。
 
 [![应用功能架构](docs/diagrams/functional-architecture.png)](docs/diagrams/functional-architecture.png)
 
