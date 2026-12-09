@@ -110,9 +110,9 @@
     <h1>抽奖平台 + MarketPilot 排查 Agent</h1>
     <p class="lead">一套跑在真实中间件上的营销抽奖系统，加上一个读它的数据、帮客服查"抽奖结果不对"的 Agent。</p>
     <div class="tldr">
-      <div><b>横向扩展</b>定位到瓶颈是每次抽奖 7.4 条 Redis 命令，加本地缓存降到 1.4 条；两节点从 1.8 万到 8.3 万 QPS。<a href="#loadtest">看过程</a></div>
+      <div><b>横向扩展</b>定位到瓶颈是每次抽奖 7.4 条 Redis 命令，加本地缓存降到 1.4 条；两节点 QPS 分三步从 1.3 万到 8.3 万：调 Redis 参数 2.1 万，本地缓存 7.1 万，压测机挪开 8.3 万。<a href="#loadtest">看过程</a></div>
       <div><b>排查 Agent</b>LangGraph 编排，结论必须引用证据；真实底座注入 7 类故障全部查对，一次约 0.004 元。<a href="#agent">看原理</a></div>
-      <div><b>工单归并</b>同一个故障 60 人投诉：只跑 1 次模型排查，其余由代码逐人核对、按人补发；1.6 分钟告警。<a href="#merge">看做法</a></div>
+      <div><b>工单归并</b>同一个故障 1000 人投诉（本机实测）：只跑 1 次模型排查，其余由代码逐人核对，按人补发 1000 / 1000、无重复；线上可演示 60 人。<a href="#merge">看做法</a></div>
       <div><b>一分钟体验</b><a href="/">抽奖页</a>抽一次 → 抽奖记录上点「对结果有疑问」→ 约 10 秒后收到答复；客服在 <a id="agentLink3" href="/">排查台</a>看证据和报告。</div>
     </div>
     <ul>
@@ -160,35 +160,34 @@
       环境是两台 Mac：MacBook Pro（M5 Pro 18 核，跑 wrk、Nginx、MySQL、Redis 和应用节点 1）+ Mac mini（M6 12 核，跑应用节点 2），雷雳网桥直连，往返 0.33 ms。
       <b>本站服务器是 2 核 8G、底座单实例，没有带这组实验里的本地缓存改动，所以这些数字不代表本站的容量。</b>
     </div>
-    <p>压测接口：<code>POST /api/raffle/draw</code>（装配好的策略，走完整的责任链和规则树）。工具 wrk，每档 15～20 秒，先预热。</p>
+    <p>压测接口：<code>POST /api/raffle/draw</code>（装配好的策略，走完整的责任链和规则树）。工具 wrk，每档 15～20 秒，先预热（有一轮漏了预热，见下面"压测里发现的问题"）。</p>
 
-    <h3>第 1 步：找瓶颈——加节点几乎不涨</h3>
-    <p>不开本地缓存时，一次抽奖要发 <b>7.4 条 Redis 命令、1.5 条 SQL</b>，大部分是在读活动期间不会变的配置（策略、概率表、规则树、算法名）。两个节点共用一个 Redis，Redis 单线程先被打满（CPU 203%），从 1 个节点加到 2 个只从 1.24 万涨到 1.82 万。</p>
+    <h3>第 1 步：找瓶颈——加节点不涨</h3>
+    <p>原代码、默认参数下，一次抽奖要发 <b>7.4 条 Redis 命令、1.5 条 SQL</b>，大部分是在读活动期间不会变的配置（策略、概率表、规则树、算法名）。单节点时 Redis 进程 CPU 约 88%：Redis 执行命令只有一个主线程，基本顶到了一个核的上限。所以从 1 个节点加到 2 个，QPS 没有涨（约 1.5 万 → 约 1.3 万）。</p>
 
-    <h3>第 2 步：本地配置缓存——同样两个节点，QPS ×3.9</h3>
+    <h3>第 2 步：调参数——Redis 开 IO 线程、加大连接池</h3>
+    <div class="tw"><table>
+      <tr><th>配置（2 节点，并发 200）</th><th class="n">原代码 QPS</th><th class="n">P99</th><th class="n">加本地缓存后 QPS</th><th class="n">P99</th></tr>
+      <tr><td>默认参数</td><td class="n">13,398</td><td class="n">19.1 ms</td><td class="n">55,852</td><td class="n">7.3 ms</td></tr>
+      <tr><td>Redis io-threads 4 + Redis 连接池 64</td><td class="n">21,491</td><td class="n">14.8 ms</td><td class="n">71,924</td><td class="n">6.3 ms</td></tr>
+    </table></div>
+    <p class="muted">后面各步用的都是调好的这组参数。右边两列是第 3 步加了本地缓存之后重测的。</p>
+
+    <h3>第 3 步：本地配置缓存——同样两个节点、同样参数，QPS ×3.3</h3>
     <p>把这些配置放进每个 JVM 自己的内存（TTL 60 秒，重新装配时立即清空），共享层只剩"扣库存"这件必须共享的事。每次抽奖降到 <b>1.4 条 Redis 命令、0.25 条 SQL</b>，两个节点接近线性扩展。</p>
     <div class="bars" role="img" aria-label="并发 200 时的 QPS 对比">
-      <div class="bar"><span>无缓存 · 1 节点</span><div class="track"><div class="fill" style="width:16.7%"></div></div><span class="v">12,393</span></div>
-      <div class="bar"><span>无缓存 · 2 节点</span><div class="track"><div class="fill" style="width:24.5%"></div></div><span class="v">18,209</span></div>
+      <div class="bar"><span>原代码 · 2 节点</span><div class="track"><div class="fill" style="width:28.9%"></div></div><span class="v">21,491</span></div>
       <div class="bar"><span>本地缓存 · 1 节点</span><div class="track"><div class="fill hi" style="width:46.6%"></div></div><span class="v">34,662</span></div>
       <div class="bar"><span>本地缓存 · 2 节点</span><div class="track"><div class="fill hi" style="width:95.9%"></div></div><span class="v">71,316</span></div>
     </div>
     <p class="muted">并发 200 时的 QPS。</p>
     <div class="tw"><table>
       <tr><th>配置</th><th class="n">并发</th><th class="n">QPS</th><th class="n">P50</th><th class="n">P99</th><th class="n">Redis 命令 / 次</th><th class="n">SQL / 次</th></tr>
-      <tr><td>无缓存 · 2 节点</td><td class="n">200</td><td class="n">18,209</td><td class="n">10.8 ms</td><td class="n">18.7 ms</td><td class="n">7.36</td><td class="n">1.5</td></tr>
-      <tr><td>无缓存 · 2 节点</td><td class="n">800</td><td class="n">16,927</td><td class="n">45.9 ms</td><td class="n">70.1 ms</td><td class="n">7.36</td><td class="n">1.5</td></tr>
+      <tr><td>原代码 · 2 节点</td><td class="n">200</td><td class="n">21,491</td><td class="n">9.2 ms</td><td class="n">14.8 ms</td><td class="n">7.36</td><td class="n">1.5</td></tr>
       <tr><td>本地缓存 · 2 节点</td><td class="n">200</td><td class="n">71,316</td><td class="n">2.3 ms</td><td class="n">6.2 ms</td><td class="n">1.4</td><td class="n">0.25</td></tr>
       <tr><td>本地缓存 · 2 节点</td><td class="n">800</td><td class="n">74,353</td><td class="n">9.0 ms</td><td class="n">30.5 ms</td><td class="n">1.4</td><td class="n">0.25</td></tr>
     </table></div>
     <p class="muted">代价：改配置后其他节点最多 60 秒才生效。营销配置都在活动开始前定好，可以接受；要更实时就用 Redis 发布订阅广播"清缓存"。</p>
-
-    <h3>第 3 步：调参数</h3>
-    <div class="tw"><table>
-      <tr><th>配置（2 节点，并发 200）</th><th class="n">QPS</th><th class="n">P99</th></tr>
-      <tr><td>默认参数</td><td class="n">55,852</td><td class="n">7.3 ms</td></tr>
-      <tr><td>Redis io-threads 4 + Redis 连接池 64</td><td class="n">71,924</td><td class="n">6.3 ms</td></tr>
-    </table></div>
 
     <h3>第 4 步：库存充足时（真正走 DECR + 位锁）</h3>
     <p>前面的档位里奖品库存已经扣完，走的是"库存不足 → 兜底"。补满库存后每次抽奖多了扣减和加锁：</p>
@@ -199,18 +198,19 @@
     </table></div>
 
     <h3>第 5 步：把压测机挪开</h3>
-    <p>MacBook Pro 上同时跑着 wrk、Nginx、MySQL、Redis 和一个应用节点，CPU 空闲只剩 9%。把 wrk 挪到 Mac mini 上：</p>
+    <p>MacBook Pro 上同时跑着 wrk、Nginx、MySQL、Redis 和一个应用节点，CPU 空闲只剩 9%。把 wrk 挪到 Mac mini 上（这一步没有补库存，走的是售罄路径；带扣减的数看第 4 步）：</p>
     <div class="tw"><table>
-      <tr><th>部署</th><th class="n">并发</th><th class="n">QPS</th><th class="n">P50</th><th class="n">P99</th></tr>
+      <tr><th>部署</th><th class="n">实际连接数</th><th class="n">QPS</th><th class="n">P50</th><th class="n">P99</th></tr>
       <tr><td>wrk 和 Redis 都在 MacBook Pro</td><td class="n">800</td><td class="n">75,723</td><td class="n">8.9 ms</td><td class="n">29.0 ms</td></tr>
-      <tr><td>wrk 挪到 Mac mini</td><td class="n">400</td><td class="n">82,037</td><td class="n">3.1 ms</td><td class="n">8.0 ms</td></tr>
-      <tr><td>wrk 挪到 Mac mini</td><td class="n">800</td><td class="n">83,481</td><td class="n">2.9 ms</td><td class="n">7.6 ms</td></tr>
+      <tr><td>wrk 挪到 Mac mini（-c 400）</td><td class="n">249</td><td class="n">82,037</td><td class="n">3.1 ms</td><td class="n">8.0 ms</td></tr>
+      <tr><td>wrk 挪到 Mac mini（-c 800）</td><td class="n">249</td><td class="n">83,481</td><td class="n">2.9 ms</td><td class="n">7.6 ms</td></tr>
     </table></div>
-    <p class="muted">这几档非 2xx 都是 0；wrk 在 Mac mini 上时有 151～951 个连接错误（wrk 自己建连失败，并发越高越多），占请求数 0.01%～0.08%。</p>
+    <p class="muted">这几档非 2xx 都是 0。wrk 在 Mac mini 上时，-c 400 / 800 各有 151 / 551 个连接没建起来，实际都是 249 个连接在压（经 SSH 启动的 wrk，能打开的文件数上限是 256），所以两档结果接近。连接数不同，延迟不能和 800 连接那一档直接比，这一步只看 QPS：同机压测 7.1～7.6 万，挪开后 8.2～8.3 万。</p>
 
     <h3>压测里发现的问题</h3>
     <ul>
-      <li><b>库存回写追不上</b>：71,167 QPS 跑 15 秒，扣了 505,141 次库存，30 秒后回写队列里还是 505,141 条。定时任务每 5 秒只写回 1 条，数据库永远追不上。改法：按"策略 + 奖品"拆队列并行消费，或者把同一奖品的多条消耗合并成一条"剩余 − N"。</li>
+      <li><b>库存回写追不上</b>：并发 400 跑 15 秒，成功扣减 505,141 次库存，回写队列里正好 505,141 条，一条不丢。但回写任务（压测时没开）按代码每 5 秒只写回 1 条，开了数据库也永远追不上。改法：按"策略 + 奖品"拆队列并行消费，或者把同一奖品的多条消耗合并成一条"剩余 − N"。</li>
+      <li><b>没预热的冷启动</b>：核对回写的那一轮压测前没有预热，400 个连接同时涌向刚启动的应用，Nginx 把两个节点都摘掉，约 5 秒里请求全部返回 502，107 万个请求里 35 万个失败。所以这一轮只用扣减数和队列条数（都是实际计数），不引用 QPS。教训：先预热再放量，摘除节点的阈值要配合慢启动。</li>
       <li><b>Nginx 不开 upstream keepalive</b>：并发 200 时 536,930 个请求里 511,165 个失败，短连接把本机端口耗尽。开 <code>keepalive 256</code> + HTTP/1.1 后为 0。</li>
       <li><b>节点故障摘除</b>：并发 100 跑 30 秒，中途下线一个节点：100,812 个请求里 51 个失败（0.05%），Nginx <code>max_fails=3</code> 把它摘掉，节点恢复后自动加回。</li>
     </ul>
@@ -239,13 +239,13 @@
     <div class="kpis">
       <div class="kpi"><div class="v">16 / 16</div><div class="k">评测集（8 类故障 × 普通 / 干扰版）根因准确率 100%，误报 0</div></div>
       <div class="kpi"><div class="v">7 / 7</div><div class="k">真实底座注入 F1–F7，结论全对</div></div>
-      <div class="kpi"><div class="v">50 / 50</div><div class="k">50 个排查同时提交，全部跑完，没有重复执行</div></div>
+      <div class="kpi"><div class="v">50 / 50</div><div class="k">Mock 模型下 50 个排查同时提交，全部跑完，没有重复执行</div></div>
       <div class="kpi"><div class="v">≈ 0.004 元</div><div class="k">一次真实排查的模型花费（5 次调用，约 1.5 万 Token）</div></div>
     </div>
     <ul>
-      <li>Agent 和抽奖是两类负载：抽奖几毫秒一次、每秒几万次；排查一次十几秒、要调五六次模型。所以 Agent 不冲 QPS，验证的是"慢、贵、会失败"时不丢、不重复、排队可预期。</li>
-      <li>8 个并发槽，50 个排查：实际用时 29.1 秒，理论下限 26.9 秒（50 × 平均单次 ÷ 8），调度额外损耗 8%；端到端 P50 15.6 秒、P95 28.0 秒。</li>
-      <li>对底座的影响：一次排查 12 次只读查询、42 条 SQL；8 个槽全满时约每秒 27 条 SQL、3 条 Redis 命令。</li>
+      <li>Agent 和抽奖是两类负载：抽奖几毫秒一次、每秒几万次；排查一次十几秒、要调四五次模型。所以 Agent 不冲 QPS，验证的是"慢、贵、会失败"时不丢、不重复、排队可预期。</li>
+      <li>调度压测用 Mock 模型（每次调用固定延迟 1 秒），8 个并发槽，50 个排查：实际用时 29.1 秒，理论下限 26.9 秒（50 × 平均单次 ÷ 8），调度额外损耗 8%；端到端 P50 15.6 秒、P95 28.0 秒。</li>
+      <li>对底座的影响（真实模型）：一次排查 12 次只读查询、42 条 SQL；8 个槽全满时约每秒 27 条 SQL、3 条 Redis 命令。</li>
     </ul>
   </section>
 
@@ -281,14 +281,18 @@
       </li>
     </ul>
 
-    <h3>效果（2026-12-07）</h3>
+    <h3>效果</h3>
+    <p class="muted">本机实测（2026-12-08，真实底座 + 真实模型；注入上限临时从 80 人调到 1000 人，线上没动）：</p>
     <div class="kpis">
-      <div class="kpi"><div class="v">60 人 → 1 次</div><div class="k">真实底座注入发奖故障、卡住 60 人，全部提交工单：只起 1 次代表排查，60 人都进了补发卡</div></div>
-      <div class="kpi"><div class="v">1.6 分钟</div><div class="k">工单交完到突发告警（要求连续两分钟满足，≤ 5 分钟）</div></div>
-      <div class="kpi"><div class="v">24 / 24</div><div class="k">批准一张补发卡，逐人经命令网关补发，回读核对全部到账</div></div>
-      <div class="kpi"><div class="v">305 人 · 4 组</div><div class="k">仿真回放：发奖卡住、次数锁、黑名单、没有断点混在一起，分组 100% 正确，补发覆盖 100%，误补 0，模型排查 4 次</div></div>
+      <div class="kpi"><div class="v">1000 人 → 1 次</div><div class="k">注入发奖消息丢失、卡住 1000 人，各交 1 张工单：归成 1 组，只起 1 次代表排查，23 秒定位到发奖任务卡住</div></div>
+      <div class="kpi"><div class="v">1000 / 1000</div><div class="k">20 张补发卡逐张批准，逐人经命令网关补发；到底座核对，中奖记录和发奖任务各 1000 条，一人一条，无重复、无遗漏</div></div>
+      <div class="kpi"><div class="v">2.5 分钟</div><div class="k">第一张工单到突发告警；7 分 38 秒全部归组、核对、出完卡</div></div>
+      <div class="kpi"><div class="v">0.024 美元</div><div class="k">1000 人的模型总花费：每张工单 1 次的分诊抽取占 97%，排查只调了 4 次模型</div></div>
     </div>
     <ul>
+      <li>线上演示（上限 80 人，演示用 60 人）：同样只起 1 次代表排查，60 人都进了补发卡；工单交完后 1.6 分钟告警。排查次数跟"有几种故障"走，不跟"有多少人投诉"走。</li>
+      <li>仿真回放 305 人 · 4 组：发奖卡住、次数锁、黑名单、没有断点混在一起，分组 100% 正确，补发覆盖 100%，误补 0，模型排查 4 次。</li>
+      <li>瓶颈和局限：补发是串行执行的，每笔约 0.5 秒，1000 笔用了 9 分钟，下一步是一张卡内并发执行（有幂等键兜底）。这次工单按 300 ms 间隔提交，审批由脚本逐张批准，只测了一种故障，只跑了一次。</li>
       <li>分诊评测 41 条：质疑中奖率的两种说法、信号打架、提示注入样本都在里面。去向准确率 100%，"结果不对"漏查 0；注入只能把标签改得更严重，改不出写操作。</li>
     </ul>
   </section>
