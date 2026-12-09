@@ -623,7 +623,7 @@ function runAgent(calls: Call[], budget: number, K: number, M: number): RunResul
 场景：20 步的任务在第 14 步工具失败，或者进程被滚动发布杀掉。
 
 1. **状态不丢**：LangGraph 每个 super-step 写 Postgres checkpoint，重启后用同一个 thread\_id 从最后一个 checkpoint 继续。
-2. **副作用不重复**：所有写操作走命令网关，幂等键由 (runId, stepId) 确定性生成，重放时 Java 侧直接返回第一次的结果。特别注意：`interrupt()` 恢复时会从该节点开头重新执行，所以审批节点里 interrupt 之前不放任何副作用。
+2. **副作用不重复**：所有写操作走命令网关，幂等键由 (runId, stepId) 确定性生成，重放时 Java 侧直接返回第一次的结果。只有一个例外：第一次没投进发奖队列（状态 FAILED）的补发命令，带一张新的审批票据可以用同一个幂等键再投一次，前置检查、验票、健康门禁照走；能自动补发的只有底座发放幂等的奖品类型，重投不会重复发放。特别注意：`interrupt()` 恢复时会从该节点开头重新执行，所以审批节点里 interrupt 之前不放任何副作用。
 3. **旧实例不捣乱**：每个 run 有租约和 fence 号。新 worker 接管时，fence 加一；旧 worker 迟到的 checkpoint 写入会因为 fence 过旧被拒绝。这和大营销里“库存位锁防恢复后重复卖”是同一类问题：只靠互斥不够，还要让过期的持有者写不进去。
 
    具体实现：租约和 fence 存在 Postgres 的 run 表里，字段是 owner、lease\_until、fence。

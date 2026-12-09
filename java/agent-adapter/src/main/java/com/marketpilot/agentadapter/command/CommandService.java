@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 
 // 命令网关（设计 §命令信封、§补发的前置条件、§断点恢复 2、决策表 #6）。
 // 执行顺序：白名单 → 参数 → 幂等表（重放直接返回第一次的结果）→ 前置检查（只读）→ 验票 → 健康门禁 → 落幂等行 + 票据作废 → 执行 → 回读核对
+// 例外：第一次没投进发奖队列（FAILED）的命令不按重放返回，带一张新的审批票据可以用同一个幂等键再投一次，其余步骤照走
 // 只有真正执行了的命令才占幂等键；被拒绝、试执行、已到账这些结果只写审计表，否则一个错误请求就能占住键、挡掉之后合法的审批
 // 唯一开放的写命令：REISSUE_AWARD（补发奖品）。执行方式是往底座已有的发奖队列投一条与底座格式相同的消息，
 // 由底座自己的发奖消费者调用已有的 AwardService 发奖——不绕过底座的状态机，底座"中奖记录 create → completed"的条件更新保证不会重复发。
@@ -67,6 +68,12 @@ public class CommandService {
         return null;
     }
 
+    // 上一次的状态能不能重投：FAILED 只在消息没投进发奖队列时写入，可以再投；
+    // ACCEPTED / DONE 的消息已经投出去了，重放只返回第一次的结果
+    static boolean redeliverable(String prevStatus) {
+        return "FAILED".equals(prevStatus);
+    }
+
     public Result execute(Command c) {
         // Copilot 的配置命令单独处理（plan-phase2.md M11），补发的流程不变
         if (ConfigCommandService.TYPES.contains(c.type())) return config.execute(c);
@@ -80,11 +87,17 @@ public class CommandService {
 
         // 幂等：同一个键只执行一次；参数变了就拒绝，不覆盖
         Map<String, Object> prev = findCommand(c.idempotencyKey());
+        boolean redeliver = false;
         if (prev != null) {
             if (!hash.equals(prev.get("payload_hash"))) return reject(c, hash, "幂等键已被另一组参数使用");
-            Result replayed = refresh(c.idempotencyKey(), prev, true);
-            audit(c, hash, replayed.status(), replayed.message());
-            return replayed;
+            redeliver = redeliverable((String) prev.get("status"));
+            if (!redeliver) {
+                Result replayed = refresh(c.idempotencyKey(), prev, true);
+                audit(c, hash, replayed.status(), replayed.message());
+                return replayed;
+            }
+            // 上一次投递失败：往下重走前置检查、验票、健康门禁，再投一次。
+            // 重投是安全的：只放行底座发放幂等的奖品类型，就算上次的消息其实到了队列，也会被条件更新挡掉
         }
 
         // 前置检查：中奖记录必须存在且还没到账
@@ -135,8 +148,31 @@ public class CommandService {
             return new Result("ACCEPTED", c.idempotencyKey(), "试执行通过：将补发「" + r.get("award_title") + "」；" + gate.reason(), d);
         }
 
-        // 落幂等行 + 作废票据，同一个事务；并发重复提交时唯一键冲突，按重放处理
         final TicketVerifier.Claims tk = claims;
+        if (redeliver) {
+            // 重投：幂等行 FAILED → ACCEPTED 的条件更新 + 作废新票据，同一个事务。
+            // 并发重投只有一个能更新到 1 行；票据已经用过（拿旧票重放）就整个回滚，幂等行保持 FAILED
+            Integer claimed;
+            try {
+                claimed = own.tx().execute(s -> {
+                    int n = own.jdbc().update("update agent_command set status = 'ACCEPTED', error = null, ticket_id = ? where idempotency_key = ? and status = 'FAILED'",
+                            tk.ticketId(), c.idempotencyKey());
+                    if (n == 1) own.jdbc().update("insert into agent_ticket_used (ticket_id) values (?)", tk.ticketId());
+                    return n;
+                });
+            } catch (DuplicateKeyException e) {
+                audit(c, hash, "REJECTED", "重投被拒：审批票据已经用过");
+                throw ApiException.denied("审批票据已经用过；上一次投递失败，重投需要重新审批");
+            }
+            if (claimed == null || claimed != 1) {
+                // 被并发的另一次重投抢先：按重放返回它的状态
+                Map<String, Object> again = findCommand(c.idempotencyKey());
+                if (again != null) return refresh(c.idempotencyKey(), again, true);
+                throw ApiException.notFound("没有这个命令：" + c.idempotencyKey());
+            }
+            return deliver(c, hash, r, tk, true);
+        }
+        // 落幂等行 + 作废票据，同一个事务；并发重复提交时唯一键冲突，按重放处理
         try {
             own.tx().executeWithoutResult(s -> {
                 own.jdbc().update("insert into agent_ticket_used (ticket_id) values (?)", tk.ticketId());
@@ -149,7 +185,13 @@ public class CommandService {
             if (again != null) return refresh(c.idempotencyKey(), again, true);
             throw ApiException.denied("审批票据已经用过");
         }
+        return deliver(c, hash, r, tk, false);
+    }
 
+    // 执行 + 回读核对；第一次投递和重投共用。调用前幂等行已经是 ACCEPTED
+    private Result deliver(Command c, String hash, Map<String, Object> r, TicketVerifier.Claims tk, boolean redeliver) {
+        Map<String, String> p = c.payload();
+        String userId = p.get("userId");
         // 执行：按底座 SendAwardMessageEvent 的格式投递到发奖队列
         String awardConfig = base.config().queryForObject("select award_config from award where award_id = ?", String.class, Integer.parseInt(p.get("awardId")));
         Map<String, Object> data = new LinkedHashMap<>();
@@ -169,8 +211,8 @@ public class CommandService {
             update(c.idempotencyKey(), "FAILED", null, "投递失败：" + e.getMessage());
             return new Result("FAILED", c.idempotencyKey(), "投递到发奖队列失败：" + e.getMessage(), Map.of());
         }
-        audit(c, hash, "ACCEPTED", "已投递");
-        log.info("补发已投递 key={} user={} order={} approver={}", c.idempotencyKey(), userId, p.get("orderId"), tk.approver());
+        audit(c, hash, "ACCEPTED", redeliver ? "重投：已投递" : "已投递");
+        log.info("补发已投递 key={} user={} order={} approver={} redeliver={}", c.idempotencyKey(), userId, p.get("orderId"), tk.approver(), redeliver);
 
         // 回读核对：最多等 8 秒看中奖记录是否变成 completed
         for (int i = 0; i < 16; i++) {
