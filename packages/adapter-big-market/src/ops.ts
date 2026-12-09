@@ -47,6 +47,31 @@ export const AdapterHealth = z.object({
 });
 export type AdapterHealth = z.infer<typeof AdapterHealth>;
 
+// 一键降级的状态（agent-adapter GET /agent/v1/degrade）：degraded 时带窗口信息，否则带最近一次已结束的窗口
+export const DegradeStatus = z.object({
+  degraded: z.boolean(),
+  maxSeconds: z.number(),
+  now: z.string(),
+  windowId: z.number().optional(),
+  reason: z.string().optional(),
+  openedBy: z.string().optional(),
+  openedAt: z.string().optional(),
+  expiresAt: z.string().optional(),
+  remainingSec: z.number().optional(),
+  last: z
+    .object({
+      windowId: z.number(),
+      reason: z.string(),
+      openedBy: z.string(),
+      openedAt: z.string(),
+      closedAt: z.string().nullish(),
+      closedBy: z.string().nullish(),
+      closeReason: z.string().nullish(),
+    })
+    .optional(),
+});
+export type DegradeStatus = z.infer<typeof DegradeStatus>;
+
 function qs(params: Record<string, string | number | undefined>): string {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") p.set(k, String(v));
@@ -83,6 +108,10 @@ export class BigMarketOps {
   // 抽奖页新用户的体验积分：走底座自己的返利消息入账，每个用户只发一次
   async welcomeCredit(userId: string): Promise<{ userId: string; amount: number }> {
     return z.object({ userId: z.string(), amount: z.number() }).parse(await this.client.request("POST", "/agent/v1/demo/welcome-credit", { userId }));
+  }
+
+  async degradeStatus(): Promise<DegradeStatus> {
+    return DegradeStatus.parse(await this.client.request("GET", "/agent/v1/degrade"));
   }
 
   async health(): Promise<AdapterHealth> {

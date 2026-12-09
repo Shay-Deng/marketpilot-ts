@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { type AgentAdapterClient, BigMarketCommandPort, BigMarketOps, issueTicket } from "@marketpilot/adapter-big-market";
 import { PortError, RcaReport } from "@marketpilot/contracts";
 import type { RunRepo } from "@marketpilot/worker";
@@ -8,7 +9,7 @@ import { z } from "zod";
 // 接真实底座（大营销 + Java agent-adapter）的接口：
 //   /base/*                 真实底座的状态与故障注入（只在测试环境的 agent-adapter 打开注入器时可用）
 //   /raffle/welcome-credit  抽奖页新用户的体验积分（同样只在测试环境可用）
-//   /ops/*                  运营侧 ES 明细查询与低频统计，不经过 Agent
+//   /ops/*                  运营侧 ES 明细查询与低频统计，不经过 Agent；一键降级（底座 DCC 降级开关，5 分钟自动恢复）
 //   /runs/:id/actions/:i/*  报告里高风险动作的审批：试执行 → 人工批准（gateway 签发票据）→ 命令网关执行 → 回读
 // 票据密钥只在 gateway：worker 和模型拿不到，伪造不了（design.md §命令信封、决策表 #6）
 
@@ -155,6 +156,63 @@ export function registerRealBase(
     if (!q.success) return d.fail(reply, 400, z.prettifyError(q.error));
     try {
       return await ops.raffleStats(stripUndefined(q.data));
+    } catch (err) {
+      return portFail(reply, err);
+    }
+  });
+
+  // ---------- 一键降级 ----------
+  // 底座自带的全站降级开关（抽奖入口第一步检查，开着就返回「活动已降级」），这里只补入口：
+  // 运营点一下就是审批（演示环境没有第二个审批人），gateway 签发绑定参数的票据，命令网关验票、落幂等行、写开关、探测抽奖回读；
+  // 每次最长 5 分钟，到点由 agent-adapter 自动恢复（design.md §补偿动作「活动降级 ↔ 恢复」）
+  app.get("/ops/degrade", async (_req, reply) => {
+    if (!ops) return d.fail(reply, 404, "没有配置真实底座（AGENT_ADAPTER_URL）");
+    try {
+      return await ops.degradeStatus();
+    } catch (err) {
+      return portFail(reply, err);
+    }
+  });
+
+  const DegradeBody = z.object({
+    reason: z.string().trim().min(1, "降级要写原因").max(100),
+    operator: z.string().trim().min(1).max(32).default("演示运营"),
+  });
+  app.post("/ops/degrade", async (req, reply) => {
+    if (!ops || !commands || !d.base) return d.fail(reply, 404, "没有配置真实底座（AGENT_ADAPTER_URL）");
+    if (await d.rateLimited(req, reply, "degrade")) return reply;
+    const body = DegradeBody.safeParse(req.body ?? {});
+    if (!body.success) return d.fail(reply, 400, z.prettifyError(body.error));
+    // 每次点击一个新幂等键：同一次点击的重试按重放处理，不会开两个窗口；"已经在降级中"由命令网关拒绝
+    const action = { type: "DEGRADE_ON", idempotencyKey: `degrade:on:${randomUUID()}`, payload: { reason: body.data.reason } };
+    try {
+      const ticket = issueTicket({ ...action, approver: body.data.operator }, d.base.ticketSecret);
+      const r = await commands.execute({ ...action, approvalTicket: ticket.ticket, dryRun: false, actor: { userId: body.data.operator, runId: "ops", stepId: "degrade-on" } });
+      return { ...r, state: await ops.degradeStatus() };
+    } catch (err) {
+      return portFail(reply, err);
+    }
+  });
+
+  const RestoreBody = z.object({
+    windowId: z.number().int().positive(),
+    operator: z.string().trim().min(1).max(32).default("演示运营"),
+  });
+  app.post("/ops/degrade/restore", async (req, reply) => {
+    if (!ops || !commands || !d.base) return d.fail(reply, 404, "没有配置真实底座（AGENT_ADAPTER_URL）");
+    if (await d.rateLimited(req, reply, "degrade")) return reply;
+    const body = RestoreBody.safeParse(req.body ?? {});
+    if (!body.success) return d.fail(reply, 400, z.prettifyError(body.error));
+    // 恢复失败（底座暂时不通）时要能再点一次，所以每次点击也是新键；窗口编号对不上由命令网关拒绝
+    const action = {
+      type: "DEGRADE_OFF",
+      idempotencyKey: `degrade:off:${body.data.windowId}:${randomUUID()}`,
+      payload: { windowId: String(body.data.windowId) },
+    };
+    try {
+      const ticket = issueTicket({ ...action, approver: body.data.operator }, d.base.ticketSecret);
+      const r = await commands.execute({ ...action, approvalTicket: ticket.ticket, dryRun: false, actor: { userId: body.data.operator, runId: "ops", stepId: "degrade-off" } });
+      return { ...r, state: await ops.degradeStatus() };
     } catch (err) {
       return portFail(reply, err);
     }

@@ -83,6 +83,12 @@ agent:
     write-user: ${BASE_MYSQL_CONFIG_USER:agent_cfg}
     write-password: ${BASE_MYSQL_CONFIG_PASSWORD:agent_cfg_dev_only}
     base-api-url: ${BASE_API_URL:http://127.0.0.1:8098}
+  # 一键降级（运营页）：调底座自带的 DCC 降级开关，最长 max-seconds 秒后自动恢复
+  degrade:
+    max-seconds: ${AGENT_DEGRADE_MAX_SECONDS:300}
+    base-api-url: ${BASE_API_URL:http://127.0.0.1:8098}
+    # 回读用的探测抽奖：降级检查在抽奖入口第一步，活动编号只是让请求合法；探测用户没有账户，不降级时在额度检查被拦下，不写数据
+    probe-activity-id: 100301
   # 故障注入器：只在测试环境打开；打开时用有写权限的账号
   inject:
     enabled: ${AGENT_INJECT_ENABLED:false}

@@ -74,3 +74,76 @@ describe("真实底座审批接口", () => {
     expect(res.json()).toMatchObject({ message: "票据签名不对" });
   });
 });
+
+// 一键降级：运营点一下就签一张绑定参数的票，命令网关执行；状态只读 agent-adapter 的窗口表
+describe("一键降级", () => {
+  const status = { degraded: true, maxSeconds: 300, now: "2026-12-09T04:00:00Z", windowId: 7, reason: "止损", openedBy: "值班运营", remainingSec: 300 };
+
+  function adapter(commandResult: Record<string, unknown>) {
+    const calls: { url: string; body: Record<string, unknown> | null }[] = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null });
+      const body = url.endsWith("/agent/v1/degrade") ? status : commandResult;
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return calls;
+  }
+
+  it("降级：签发 DEGRADE_ON 票据，参数只有原因；返回命令结果和最新状态", async () => {
+    const calls = adapter({ status: "DONE", idempotencyKey: "degrade:on:x", message: "已降级" });
+    const { app } = build(null);
+    const res = await app.inject({ method: "POST", url: "/ops/degrade", payload: { reason: " 发奖金额配错 ", operator: "值班运营" } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ status: "DONE", state: { degraded: true, windowId: 7 } });
+
+    const cmd = calls[0]!.body as { type: string; idempotencyKey: string; payload: Record<string, string>; approvalTicket: string; dryRun: boolean };
+    expect(calls[0]!.url).toBe("http://adapter.test/agent/v1/commands");
+    expect(cmd.type).toBe("DEGRADE_ON");
+    expect(cmd.dryRun).toBe(false);
+    expect(cmd.idempotencyKey).toMatch(/^degrade:on:/);
+    expect(cmd.payload).toEqual({ reason: "发奖金额配错" });
+    const claims = JSON.parse(Buffer.from(cmd.approvalTicket.split(".")[0]!, "base64url").toString("utf8")) as Record<string, string>;
+    expect(claims).toMatchObject({ type: "DEGRADE_ON", idempotencyKey: cmd.idempotencyKey, approver: "值班运营", payloadHash: payloadHash({ reason: "发奖金额配错" }) });
+  });
+
+  it("每次点击都是新的幂等键", async () => {
+    const calls = adapter({ status: "REJECTED", idempotencyKey: "k", message: "已经在降级中" });
+    const { app } = build(null);
+    await app.inject({ method: "POST", url: "/ops/degrade", payload: { reason: "a" } });
+    await app.inject({ method: "POST", url: "/ops/degrade", payload: { reason: "a" } });
+    const keys = calls.filter((c) => c.url.endsWith("/commands")).map((c) => c.body?.["idempotencyKey"]);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).not.toBe(keys[1]);
+  });
+
+  it("降级必须写原因", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    const { app } = build(null);
+    expect((await app.inject({ method: "POST", url: "/ops/degrade", payload: { reason: "  " } })).statusCode).toBe(400);
+  });
+
+  it("恢复：签发 DEGRADE_OFF 票据，参数是窗口编号", async () => {
+    const calls = adapter({ status: "DONE", idempotencyKey: "degrade:off:7:x", message: "已恢复" });
+    const { app } = build(null);
+    const res = await app.inject({ method: "POST", url: "/ops/degrade/restore", payload: { windowId: 7 } });
+    expect(res.statusCode).toBe(200);
+    const cmd = calls[0]!.body as { type: string; idempotencyKey: string; payload: Record<string, string> };
+    expect(cmd.type).toBe("DEGRADE_OFF");
+    expect(cmd.idempotencyKey).toMatch(/^degrade:off:7:/);
+    expect(cmd.payload).toEqual({ windowId: "7" });
+  });
+
+  it("没有配置真实底座时 404", async () => {
+    const app = Fastify();
+    registerRealBase(app, {
+      pool: {} as pg.Pool,
+      runs: {} as RunRepo,
+      base: null,
+      fail: (reply: FastifyReply, s: number, message: string) => reply.code(s).send({ error: true, message }),
+      rateLimited: async () => false,
+    });
+    expect((await app.inject({ method: "GET", url: "/ops/degrade" })).statusCode).toBe(404);
+    expect((await app.inject({ method: "POST", url: "/ops/degrade", payload: { reason: "a" } })).statusCode).toBe(404);
+  });
+});

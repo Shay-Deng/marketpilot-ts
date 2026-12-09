@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError, api, type RaffleOrderPage, type RaffleStats } from "./api";
+import { DegradeCard, type DegradeState } from "./Degrade";
 
 // 运营统计（不经过 Agent）：抽奖结果的明细查询和低频统计都查 ES（底座 canal 从 MySQL 同步过去），
 // 页面标出 ES 同步到了哪一刻；实时指标不在 ES 上算
@@ -22,7 +23,7 @@ function lag(syncedUpTo: string | null | undefined, asOf: string | undefined): s
   return s < 60 ? `${s} 秒前` : s < 3600 ? `${Math.round(s / 60)} 分钟前` : `${Math.round(s / 3600)} 小时前`;
 }
 
-export function OpsPage() {
+export function OpsPage({ degrade }: { degrade: DegradeState }) {
   const [activityId, setActivityId] = useState("100301");
   const [range, setRange] = useState<(typeof RANGES)[number]["key"]>("24h");
   const [userId, setUserId] = useState("");
@@ -62,6 +63,7 @@ export function OpsPage() {
 
   return (
     <div className="ops">
+      <DegradeCard d={degrade} />
       <section className="card">
         <h3>抽奖结果统计（ES）</h3>
         <form

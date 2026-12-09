@@ -52,6 +52,25 @@ CREATE TABLE IF NOT EXISTS agent_command (
   KEY idx_ticket (ticket_id)
 ) COMMENT='命令网关幂等表';
 
+-- 一键降级的窗口（运营页发起，底座 DCC 降级开关）：一次降级一行，到 expires_at_ms 自动恢复
+-- 同一时间只能有一个进行中的窗口：进行中 open_slot = 1，结束后置 NULL（唯一索引允许多个 NULL）
+CREATE TABLE IF NOT EXISTS agent_degrade_window (
+  id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  idempotency_key  VARCHAR(128) NOT NULL,
+  reason           VARCHAR(200) NOT NULL,
+  opened_by        VARCHAR(64)  NOT NULL,
+  opened_at_ms     BIGINT       NOT NULL,
+  expires_at_ms    BIGINT       NOT NULL,
+  closed_at_ms     BIGINT       NULL,
+  closed_by        VARCHAR(64)  NULL,
+  -- MANUAL 手动恢复 / AUTO 到点自动恢复 / FAILED 开关没打开
+  close_reason     VARCHAR(16)  NULL,
+  open_slot        TINYINT      NULL,
+  create_time      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uq_key (idempotency_key),
+  UNIQUE KEY uq_open (open_slot)
+) COMMENT='一键降级窗口';
+
 -- 命令审计：每次提交都记一行（含被拒绝的）。被拒绝的不进幂等表，避免一个错误请求占住幂等键、挡住之后合法的审批
 CREATE TABLE IF NOT EXISTS agent_command_audit (
   id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,

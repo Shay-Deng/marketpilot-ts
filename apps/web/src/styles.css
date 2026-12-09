@@ -1434,3 +1434,98 @@ tr.clickable:hover td {
     padding: 18px 14px 32px;
   }
 }
+
+/* ---------- 一键降级：降级期间整个排查台套红框 + 顶部横幅 ---------- */
+/* 红框盖在最上层（不挡点击），侧栏和主区底色一起偏红 */
+.app.degraded::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  border: 5px solid var(--bad);
+  box-shadow: inset 0 0 90px rgba(255, 70, 70, 0.28);
+  pointer-events: none;
+  z-index: 50;
+  animation: degrade-pulse 2.4s ease-in-out infinite;
+}
+@keyframes degrade-pulse {
+  50% {
+    box-shadow: inset 0 0 140px rgba(255, 70, 70, 0.4);
+  }
+}
+.app.degraded {
+  background-color: #1c0d14;
+}
+.app.degraded .top {
+  background: linear-gradient(180deg, rgba(60, 18, 26, 0.95), rgba(36, 12, 20, 0.95));
+  border-right-color: rgba(255, 107, 107, 0.5);
+}
+.degrade-banner {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin: -26px -32px 20px;
+  padding: 12px 32px;
+  background: linear-gradient(90deg, #b3261e, #d9443b);
+  color: #fff;
+  box-shadow: 0 4px 18px rgba(255, 70, 70, 0.35);
+}
+.degrade-banner strong {
+  font-size: 15px;
+  letter-spacing: 0.04em;
+}
+.degrade-banner .muted-on-red {
+  color: rgba(255, 255, 255, 0.8);
+}
+.degrade-banner .degrade-count {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-weight: 600;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.25);
+}
+.degrade-card.on {
+  border-color: rgba(255, 107, 107, 0.6);
+  box-shadow: 0 0 0 1px rgba(255, 107, 107, 0.35), 0 0 22px rgba(255, 107, 107, 0.18);
+}
+.degrade-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.degrade-card-head h3 {
+  margin: 0;
+}
+.degrade-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+.degrade-actions input {
+  min-width: 260px;
+}
+.degrade-actions input.approver {
+  min-width: 120px;
+  width: 120px;
+}
+button.danger {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: #fff;
+  font-weight: 600;
+}
+button.danger:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+button.danger:disabled {
+  opacity: 0.5;
+}
+.degrade-ok {
+  color: var(--ok);
+}

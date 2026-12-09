@@ -106,6 +106,20 @@ export interface RaffleOrderPage {
   orders: Record<string, unknown>[];
 }
 
+// 一键降级的状态（底座 DCC 降级开关，agent-adapter 记窗口，到点自动恢复）
+export interface DegradeStatus {
+  degraded: boolean;
+  maxSeconds: number;
+  now: string;
+  windowId?: number;
+  reason?: string;
+  openedBy?: string;
+  openedAt?: string;
+  expiresAt?: string;
+  remainingSec?: number;
+  last?: { windowId: number; reason: string; openedBy: string; openedAt: string; closedAt?: string | null; closedBy?: string | null; closeReason?: string | null };
+}
+
 export interface RaffleStats {
   activityId?: string;
   totalRaffleOrders?: number;
@@ -374,6 +388,11 @@ export const api = {
   actionStatus: (runId: string, i: number) => req<CommandResult>(`/runs/${runId}/actions/${i}/status`),
   raffleOrders: (q: Record<string, string>) => req<RaffleOrderPage>(`/ops/raffle-orders?${new URLSearchParams(q).toString()}`),
   raffleStats: (q: Record<string, string>) => req<RaffleStats>(`/ops/raffle-stats?${new URLSearchParams(q).toString()}`),
+  degradeStatus: () => req<DegradeStatus>("/ops/degrade"),
+  degradeOn: (reason: string, operator: string) =>
+    req<CommandResult & { state: DegradeStatus }>("/ops/degrade", { method: "POST", body: JSON.stringify({ reason, operator }) }),
+  degradeOff: (windowId: number, operator: string) =>
+    req<CommandResult & { state: DegradeStatus }>("/ops/degrade/restore", { method: "POST", body: JSON.stringify({ windowId, operator }) }),
   runs: () => req<RunSummary[]>("/runs"),
   run: (id: string) => req<RunDetail>(`/runs/${id}`),
   evidence: (id: string) => req<Evidence[]>(`/runs/${id}/evidence`),

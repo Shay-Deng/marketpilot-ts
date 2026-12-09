@@ -2331,3 +2331,52 @@ pnpm lint && pnpm typecheck && pnpm test
 cd java/agent-adapter && mvn -o test
 ```
 预期：`Tests run: 27, Failures: 0, Errors: 0`。
+
+## 运营统计页加一键降级（2026-12-09，只改代码，线上没发）
+
+线上冻结期，只进仓库、本机验收，不部署。
+
+### 做了什么
+- **开关用底座自带的**：底座抽奖接口第一步就检查 DCC 降级开关（`degradeSwitch`），开着就返回 `0004 活动已降级`，不下单、不扣额度。底座一行没改，缺的只是入口。适配层调底座自己的 DCC 接口 `/api/v1/raffle/dcc/update_config` 写开关（底座写 Zookeeper，各实例监听更新）。这个接口只在内网，公网白名单不放行。
+- **降级 / 恢复是一对命令**（`DEGRADE_ON` / `DEGRADE_OFF`，`java/agent-adapter/.../degrade/`），和补发一样走命令网关：白名单 → 参数 → 幂等 → 只读前置检查 → 验票 → 一个事务里作废票据 + 落幂等行 + 开窗口 → 写开关 → 回读。
+  - **回读**：用一个没有账户的探测用户调一次抽奖，降级时应返回 0004，恢复后应不再返回（会在额度检查被拦下，两种情况都不写数据）。开关写成功但 3 秒内探测还没看到变化时，命令停在 ACCEPTED，不报 DONE。
+  - **同一时间只有一个降级窗口**：新表 `agent_degrade_window`，进行中的窗口 `open_slot = 1`，唯一索引卡住；降级中再点降级被拒绝，不叠加、不续期。
+  - **5 分钟自动恢复**：`agent.degrade.max-seconds`（默认 300，环境变量 `AGENT_DEGRADE_MAX_SECONDS`）。适配层定时任务每 5 秒查一次到点的窗口，关开关、回读、结束窗口。窗口在库里，进程重启照样恢复；底座暂时不通时窗口保持打开，下一轮再试。自动恢复也写审计（操作人 `auto-restore`）。
+- **网关**：`GET /ops/degrade`（状态，只读适配层的表，不碰底座）、`POST /ops/degrade`（要写原因）、`POST /ops/degrade/restore`（带窗口编号）。都在 `/ops/*` 下，只有员工能调。每次点击一个新的幂等键。
+- **页面**：运营统计页顶部加"一键降级"卡片，降级和恢复都要再点一次确认。降级期间整个排查台（不只是运营页）套红框、顶部红色横幅显示"系统正在降级"、发起人、原因和倒计时。页面降级时 3 秒查一次状态，平时 15 秒，自动恢复后红框自己撤掉。
+
+### 和设计的偏离
+- design.md 写的是"活动降级"。底座的开关是**全站一个**，不分活动，所以实际是全站降级，页面上也这么写。要按活动降级得改底座（加按活动的开关），违反硬约束 1，没做。
+- design.md 写"活动降级永远要审批"。演示环境只有一个运营，**点击的人就是审批人**（票据的 approver 是页面上填的操作人），没有第二个人审批。和补发卡一样，票据、幂等、审计都在，缺的是"另一个人批"。
+- 设计里没写降级时长上限。5 分钟自动恢复是这次按需求加的，已补进 design.md §补偿动作那一段。
+
+### 测试
+- `DegradeServiceTest` 10 条（库和底座开关是内存里的假实现）：
+  - 降级后到点恢复（299 秒不恢复，300 秒恢复）；降级中再降级被拒；手动恢复；窗口编号对不上被拒；
+  - 幂等重放不重复执行；没票或票批的是别的命令被拒且不碰开关；
+  - 开关打不开命令 FAILED、窗口立即结束；到点时底座不通窗口保持打开、下一轮恢复；
+  - 探测没看到变化停在 ACCEPTED；必须写原因。
+- 网关 `real-base.test.ts` 加 5 条：票据类型和参数哈希、每次点击新键、原因必填、恢复带窗口编号、没接真实底座时 404。
+- `mvn test` 41 条、`pnpm lint && pnpm typecheck && pnpm test` 全过。
+
+### 本机验收（本机生产编排，2026-12-09）
+- `scripts/apply-agent-schema.sh` 建表，重建 agent-adapter、gateway、web 三个容器。
+- 降级前探测抽奖返回 `ERR_BIZ_006 账户总额度不足`；脚本经网关降级返回 DONE、`verified: true`；之后探测返回 `0004 活动已降级`；再点一次降级返回 REJECTED"已经在降级中"。
+- 页面：降级中红框、横幅和倒计时都在，运营统计页卡片显示"降级中"；点"立即恢复"后红框消失、卡片显示"已恢复"。
+- 页面再降级一次（16:56:00），不操作：17:01:04 适配层定时任务自动恢复（到点后 5 秒一轮的定时任务加 3 秒内的探测回读，晚了约 4 秒），探测抽奖回到 `ERR_BIZ_006`，状态里 `closedBy: auto-restore`、`closeReason: AUTO`；页面红框和横幅自己消失，卡片显示"上次……到点自动恢复"。
+
+### 没做的
+- 降级只拦抽奖接口（底座只在 draw 里检查开关），活动页的其他接口照常。
+- 没有在多实例底座上验证开关同步（本机只有一个 base-app）。线上 Zookeeper 已部署、开关预置为 close，但没在线上点过。
+
+### 怎么验收
+```bash
+pnpm lint && pnpm typecheck && pnpm test
+```
+预期：全部通过，`apps/gateway` 的 `real-base.test.ts` 8 条。
+```bash
+cd java/agent-adapter && mvn -o test
+```
+预期：`Tests run: 41, Failures: 0, Errors: 0`，其中 `DegradeServiceTest` 10 条。
+
+本机生产编排上：`scripts/apply-agent-schema.sh`，再 `docker compose --env-file .env.prod-local -f docker-compose.prod.yml -f docker-compose.base.yml up -d --build --no-deps agent-adapter gateway web`。用员工码进排查台 → 运营统计 → 一键降级，写原因，确认。预期：整页红框和倒计时横幅；底座抽奖页抽奖提示"活动已降级"；5 分钟后红框自己消失，抽奖恢复。

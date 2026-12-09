@@ -10,6 +10,7 @@ import {
   type Scenario,
 } from "./api";
 import { CopilotPage } from "./Copilot";
+import { DegradeBanner, useDegrade } from "./Degrade";
 import { OpsPage } from "./Ops";
 import { KnowledgePage } from "./Knowledge";
 import { TicketsPage } from "./Tickets";
@@ -35,7 +36,7 @@ const TAB_DESC: Record<Tab, string> = {
   tickets: "入口分诊 → 同类工单归并成 incident → 按底座记录分组、每组一个代表排查 → 逐人核对、按人补发；计数和突发全由代码算",
   copilot: "一句话描述需求，方案经校验、模拟、试执行，人工批准后写进底座",
   kb: "活动规则、代码摘要、历史案例：三路召回 + RRF 融合 + 精排",
-  ops: "按活动、用户、时间窗口统计底座的抽奖结果（ES）",
+  ops: "按活动、用户、时间窗口统计底座的抽奖结果（ES）；一键降级（5 分钟自动恢复）",
   history: "每次排查的过程回放：工单原文、取证步骤、证据、结论；工单页可以直接跳到答复它的那一次",
   eval: "上线门禁：准确率、引用、P0 否决项",
 };
@@ -52,6 +53,8 @@ export function App() {
   const [tab, setTab] = useState<Tab>("demo");
   // 从工单页跳到排查记录：直接打开答复它的那次排查
   const [openRun, setOpenRun] = useState<string | null>(null);
+  // 一键降级的状态：只有客服 / 运营能看到（普通用户进不了排查台，也不轮询）
+  const degrade = useDegrade(!!me && !(me.required && !me.authenticated) && me.role !== "user");
 
   useEffect(() => {
     void api
@@ -68,7 +71,7 @@ export function App() {
     return <StaffGate me={me} onDone={() => void api.me().then(setMe)} />;
 
   return (
-    <div className="app">
+    <div className={`app${degrade.available && degrade.status?.degraded ? " degraded" : ""}`}>
       <header className="top">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true" />
@@ -120,6 +123,7 @@ export function App() {
         </span>
       </header>
       <main>
+        <DegradeBanner d={degrade} />
         <div className="page-head">
           <h1>{TAB_LABEL[tab]}</h1>
           <span className="muted">{TAB_DESC[tab]}</span>
@@ -138,7 +142,7 @@ export function App() {
         ) : tab === "kb" ? (
           <KnowledgePage />
         ) : tab === "ops" ? (
-          <OpsPage />
+          <OpsPage degrade={degrade} />
         ) : tab === "eval" ? (
           <EvalPage />
         ) : (
