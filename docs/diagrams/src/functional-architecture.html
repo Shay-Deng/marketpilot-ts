@@ -93,7 +93,7 @@
   <div class="box new" style="flex:2"><b>读端口</b><span class="d">活动 / 策略配置 · 抽奖单 · 中奖记录 · 账户额度 · 库存（库 + Redis）· 发奖任务 · 队列状态<br>抽奖决策（解析底座日志还原责任链 / 规则树）· ES 抽奖明细与统计 · 出奖分布</span></div>
   <div class="box new" style="flex:1.3"><b>命令网关</b><span class="d">补发奖品 REISSUE_AWARD<br>白名单 · 幂等表 · 验票 · 健康门禁 → 投递发奖消息 → 回读<br>活动降级 DEGRADE_ON / OFF<br>改 DCC 降级开关 → 探针抽奖回读 · 5 分钟自动恢复</span></div>
   <div class="box new" style="flex:1.3"><b>配置命令</b><span class="d">提交活动配置 SUBMIT_STRATEGY_CONFIG<br>受限账号写 9 张配置表 → 调装配接口 → 回读核对</span></div>
-  <div class="box new" style="flex:1"><b>演示支撑</b><span class="d">故障注入 F1～F7（下次注入前还原）<br>新用户体验积分（走底座返利消息入账）</span></div>
+  <div class="box new" style="flex:1"><b>故障注入</b><span class="d">故障注入 F1～F7（下次注入前还原）<br>新用户体验积分（走底座返利消息入账）</span></div>
 </div></div>
 <div style="height:6px"></div>
 
@@ -117,7 +117,7 @@
   <div class="col">
     <div class="cap b">活动与策略</div>
     <div class="li b">活动 · SKU 商品 · 额度账户</div>
-    <div class="li b">策略概率装配到 Redis<span class="tag e">压测版加本地配置缓存</span></div>
+    <div class="li b">策略概率装配到 Redis · 本地配置缓存</div>
     <div class="li b">奖品与规则配置（权重、次数锁、兜底）</div>
   </div>
   <div class="col">

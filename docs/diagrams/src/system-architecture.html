@@ -18,7 +18,6 @@
   <div class="legend">
     <span><i class="sw" style="border-color:#3b6fc4;background:#e3edfc"></i>抽奖平台底座</span>
     <span><i class="sw" style="border-color:#dd7a17;background:#ffedd9"></i>MarketPilot Agent 层</span>
-    <span><i class="sw" style="border-color:#5f6b7a;background:#eef1f4"></i>压测环境专用</span>
   </div>
 </div>
 
@@ -32,9 +31,9 @@
 
 <!-- 接入层 -->
 <div class="layer"><div class="lab">接入层</div><div class="body">
-  <div class="box env" style="flex:1.3"><b>Nginx 负载均衡<span class="tag e">压测环境</span></b><span class="d">反向代理到 2 个应用节点<br>压测抽奖热点路径用</span></div>
+  <div class="box" style="flex:1.3"><b>Nginx 负载均衡</b><span class="d">反向代理到 2 个应用节点<br>分摊抽奖热点路径流量</span></div>
   <div class="box new" style="flex:1.2"><b>DNS 自动切换</b><span class="d">开机指回服务器 · 关机切到静态兜底页<br>凭证走实例 RAM 角色</span></div>
-  <div class="box new" style="flex:2.2"><b>Caddy 统一入口<span class="tag e">演示环境</span></b><span class="d">自动 HTTPS · 主站 / raffle. / grafana. 三个站点<br>forward_auth：邀请码进抽奖页，员工码进监控 · 底座只按白名单转发用户端接口</span></div>
+  <div class="box new" style="flex:2.2"><b>Caddy 统一入口</b><span class="d">自动 HTTPS · 主站 / raffle. / grafana. 三个站点<br>forward_auth：邀请码进抽奖页，员工码进监控 · 底座只按白名单转发用户端接口</span></div>
 </div></div>
 <div class="conn">
   <div class="arrow-d" style="flex:0 0 41%">抽奖、兑换接口按白名单直转底座</div>
@@ -47,7 +46,7 @@
   <div class="box" style="flex:1.1"><b>Zookeeper · DCC 动态配置</b><span class="d">开关存在 /big-market-dcc/config<br>改节点值，底座监听后即时生效</span></div>
   <div class="box" style="flex:1"><b>降级</b><span class="d">DCC 降级开关 degradeSwitch<br>打开后抽奖接口直接返回降级<br>控制台一键降级经命令网关改这个开关</span></div>
   <div class="box" style="flex:1.1"><b>限流</b><span class="d">Guava RateLimiter，超频进黑名单<br>由 DCC 开关 rateLimiterSwitch 控制</span></div>
-  <div class="box" style="flex:1"><b>Nacos 注册中心</b><span class="d">底座的 Dubbo 服务（返利等接口）注册到这里<br>调用方是其他业务系统，演示环境只验证注册</span></div>
+  <div class="box" style="flex:1"><b>Nacos 注册中心</b><span class="d">底座的 Dubbo 服务（返利等接口）注册到这里<br>调用方是其他业务系统</span></div>
   <div class="box new" style="flex:1.5"><b>Agent 侧治理</b><span class="d">邀请码 / 员工码鉴权 · Redis 限流<br>模型调用重试 + 熔断 · 主备模型切换</span></div>
 </div></div>
 <div style="height:6px"></div>
@@ -62,7 +61,7 @@
     </div>
     <div class="box"><b>trigger 触发层</b><span class="d">HTTP：抽奖 · 签到返利 · 积分兑换 · 查询　|　MQ 监听：发奖 · 返利 · 积分调整 · SKU 库存清零<br>定时任务（xxl-job 调度）：消息补偿 · 奖品 / SKU 库存回写　|　Dubbo RPC：返利接口（给其他应用）</span></div>
     <div class="row" style="flex:1">
-      <div class="box"><b>策略 strategy</b><span class="d">概率装配<br>责任链<br>规则树<br>奖品库存<br><span class="tag e" style="margin:4px 0 0">本地配置缓存（压测版）</span></span></div>
+      <div class="box"><b>策略 strategy</b><span class="d">概率装配<br>责任链<br>规则树<br>奖品库存<br>本地配置缓存</span></div>
       <div class="box"><b>活动 activity</b><span class="d">SKU 商品<br>参与抽奖<br>账户额度<br>SKU 库存</span></div>
       <div class="box"><b>奖品 award</b><span class="d">中奖记录<br>发奖分发</span></div>
       <div class="box"><b>返利 rebate</b><span class="d">签到等行为<br>返利入账</span></div>
@@ -125,7 +124,7 @@
     <div class="row">
       <div class="box"><b>canal</b><span class="d">订阅 binlog 同步</span></div>
       <div class="box"><b>Elasticsearch</b><span class="d">抽奖明细聚合查询</span></div>
-      <div class="box"><b>外部奖品发放接口</b><span class="d">演示环境用桩服务</span></div>
+      <div class="box"><b>外部奖品发放接口</b><span class="d">桩服务模拟第三方</span></div>
     </div>
   </div>
   <div class="group g-new" style="flex:0 0 17.4%;justify-content:center">
@@ -162,7 +161,6 @@
 </div></div>
 
 <div class="note">
-  两个环境、两个目的：<b>压测环境</b>是本地 Mac（8.3 万那组用两台：一台跑 Nginx、一个应用节点和 Redis、MySQL，另一台跑另一个应用节点和压测机），跑只含策略域、加了本地缓存的压测版代码，验证抽奖热点路径的并发能力；<b>演示环境</b>是一台 2 核 8G 云服务器上的单机 Docker Compose（见下方「部署拓扑」），跑完整底座和 MarketPilot，Zookeeper、Nacos、xxl-job 都在运行。<br>
   底座侧只有 agent-adapter 模块和它自己的 agent_adapter 库与 Agent 层对接；Agent 不直接写底座，补发、降级开关等所有写操作都经命令网关验票、查幂等表后执行。
 </div>
 

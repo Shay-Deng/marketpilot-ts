@@ -19,7 +19,7 @@
 
 ### 系统架构
 
-蓝色是抽奖平台底座，橙色是 MarketPilot Agent 层，灰色是压测环境专用的部分。底座按演示环境实际运行的样子画：Zookeeper（DCC 动态开关）、Nacos（Dubbo 注册中心）、xxl-job（补偿任务调度）都在运行。
+蓝色是抽奖平台底座，橙色是 MarketPilot Agent 层。Zookeeper（DCC 动态开关）、Nacos（Dubbo 注册中心）、xxl-job（补偿任务调度）都在运行。
 
 [![系统架构](docs/diagrams/system-architecture.png)](docs/diagrams/system-architecture.png)
 
