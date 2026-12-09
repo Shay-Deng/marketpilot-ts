@@ -2332,9 +2332,15 @@ cd java/agent-adapter && mvn -o test
 ```
 预期：`Tests run: 27, Failures: 0, Errors: 0`。
 
-## 运营统计页加一键降级（2026-12-09，只改代码，线上没发）
+## 运营统计页加一键降级（2026-12-09，已上线）
 
-线上冻结期，只进仓库、本机验收，不部署。
+先只进仓库、本机验收；同日按用户要求上线（部署版本 `0a0e705`）。
+
+### 上线（2026-12-09）
+- 一起上线的还有前两次只进仓库的修复：worker 退出时不抢租约（c464af4）、补发投递失败可重投（ce45a8d），它们和降级在同一批镜像里。
+- `scripts/apply-agent-schema.sh .env marketpilot-mysql-1` 建了 `agent_degrade_window`；服务器上构建 gateway、web、agent-adapter（worker 和 gateway 共用镜像），`up -d --wait` 全部 healthy。重启前确认没有排查中的 run（1 个待审批、55 个完成）。
+- 线上只做了只读验收：适配层和网关的 `/ops/degrade` 都返回 `degraded: false`，不登录调是 401，站点和 `/api/healthz/ready` 正常，线上前端包里有新卡片。
+- **没在线上点过降级**：真点会让公网抽奖页停几秒，这一步留给用户决定。worker 的 SIGTERM 验收（`scripts/accept-prod.sh`，预期 fence 1 → 2）也没跑。
 
 ### 做了什么
 - **开关用底座自带的**：底座抽奖接口第一步就检查 DCC 降级开关（`degradeSwitch`），开着就返回 `0004 活动已降级`，不下单、不扣额度。底座一行没改，缺的只是入口。适配层调底座自己的 DCC 接口 `/api/v1/raffle/dcc/update_config` 写开关（底座写 Zookeeper，各实例监听更新）。这个接口只在内网，公网白名单不放行。
