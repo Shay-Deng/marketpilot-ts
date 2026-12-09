@@ -41,6 +41,11 @@
   .note { background:var(--amber-soft); border:1px solid rgba(245,184,75,.25); border-left:3px solid var(--amber); padding:10px 14px; border-radius:0 10px 10px 0; font-size:14px; margin:12px 0; color:#f2d9a6; }
   .good { background:var(--ok-soft); border:1px solid rgba(61,214,140,.25); border-left:3px solid var(--ok); padding:10px 14px; border-radius:0 10px 10px 0; font-size:14px; margin:12px 0; color:#b5eed2; }
 
+  /* 架构图：白底大图，点开看原图 */
+  .fig { display:block; margin:14px 0 6px; border:1px solid var(--line); border-radius:10px; overflow:hidden; background:#fff; }
+  .fig img { display:block; width:100%; height:auto; }
+  .figcap { font-size:13px; color:var(--muted); margin:0 0 18px; }
+
   /* 抽奖链路 */
   .flow { display:grid; grid-template-columns:repeat(4, 1fr); gap:12px 24px; margin:16px 0 8px; }
   .stage { position:relative; background:var(--field); border:1px solid #2a3866; border-radius:10px; padding:11px 13px; font-size:13px; line-height:1.55; }
@@ -99,6 +104,7 @@
 <main>
   <div class="toc">
     <a href="#overview">项目概览</a>
+    <a href="#arch">系统架构</a>
     <a href="#flow">抽奖业务流</a>
     <a href="#loadtest">压测报告</a>
     <a href="#agent">Agent 排查</a>
@@ -126,6 +132,15 @@
       </li>
       <li>本站部署在一台 2 核 8G 的云服务器上，全部用 Docker Compose 编排；中间件只在内部网络，不对外暴露端口。</li>
     </ul>
+  </section>
+
+  <section id="arch">
+    <h2>系统架构</h2>
+    <p>蓝色是抽奖平台底座，橙色是 MarketPilot Agent 层。Agent 只经 agent-adapter 的读端口、命令端口访问底座：读端口只读；补发、配置、降级开关这些写操作都要带审批票据，经命令网关验票、查幂等表后执行。</p>
+    <a class="fig" href="img/arch-system.png" target="_blank" rel="noopener"><img src="img/arch-system.png" alt="系统架构图" loading="lazy"></a>
+    <p class="figcap">系统架构：用户 → 接入层 → 服务治理 → 应用服务 → 数据与中间件。点图看原图。</p>
+    <a class="fig" href="img/arch-functional.png" target="_blank" rel="noopener"><img src="img/arch-functional.png" alt="应用功能架构图" loading="lazy"></a>
+    <p class="figcap">应用功能架构：上面是四块业务能力和 Agent 平台能力，下面是底座的业务功能。点图看原图。</p>
   </section>
 
   <section id="flow">

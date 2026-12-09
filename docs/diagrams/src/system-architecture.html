@@ -43,7 +43,7 @@
 
 <!-- 服务治理 -->
 <div class="layer"><div class="lab">服务<br>治理</div><div class="body">
-  <div class="box" style="flex:1.1"><b>Zookeeper · DCC 动态配置</b><span class="d">开关存在 /big-market-dcc/config<br>改节点值，底座监听后即时生效</span></div>
+  <div class="box" style="flex:1.1"><b>Zookeeper · DCC 动态配置</b><span class="d">开关存在 Zookeeper 节点上<br>改节点值，底座监听后即时生效</span></div>
   <div class="box" style="flex:1"><b>降级</b><span class="d">DCC 降级开关 degradeSwitch<br>打开后抽奖接口直接返回降级<br>控制台一键降级经命令网关改这个开关</span></div>
   <div class="box" style="flex:1.1"><b>限流</b><span class="d">Guava RateLimiter，超频进黑名单<br>由 DCC 开关 rateLimiterSwitch 控制</span></div>
   <div class="box" style="flex:1"><b>Nacos 注册中心</b><span class="d">底座的 Dubbo 服务（返利等接口）注册到这里<br>调用方是其他业务系统</span></div>
