@@ -14,6 +14,7 @@ import { loadOntology } from "@marketpilot/operators";
 import { PgFakeStore } from "@marketpilot/simulator";
 import { Redis } from "ioredis";
 import pg from "pg";
+import { runConsumerLoop } from "./consumer-loop.js";
 import { log, runContext } from "./context.js";
 import { migrate } from "./db/migrate.js";
 import { RunRepo } from "./db/runs.js";
@@ -26,7 +27,7 @@ import { initTelemetry } from "./telemetry.js";
 import { singletonLoop, TicketService } from "./tickets.js";
 
 // worker 进程（plan.md M7 / M8）：从 Redis Stream 领 run → 持租约执行 → reaper 补投丢失的 run；
-// 收到 SIGTERM：readiness 置为未就绪 → 停止领新 run → 正在跑的 run 停在当前节点并让出租约 → 重新入队给别的 worker
+// 收到 SIGTERM：readiness 置为未就绪 → 停止领新 run（已经读到手的消息直接放回队列）→ 正在跑的 run 停在当前节点并让出租约 → 重新入队给别的 worker
 
 try {
   process.loadEnvFile(join(fileURLToPath(new URL(".", import.meta.url)), "../../../.env"));
@@ -119,32 +120,19 @@ async function consumerLoop(i: number): Promise<void> {
   const q = new RunQueue(conn);
   const consumer = `${owner}#${i}`;
   try {
-    while (!draining) {
-      let msg;
-      try {
-        msg = await q.next(consumer, 2000);
-      } catch (err) {
-        if (draining) break;
-        log("读队列失败", { err: String(err) });
-        await new Promise((r) => setTimeout(r, 1000));
-        continue;
-      }
-      if (!msg) continue;
-      await runs.markEnqueued(msg.runId).catch(() => undefined);
-      const outcome = await executeRun(deps, msg.runId, { ...(msg.traceparent ? { traceparent: msg.traceparent } : {}), drain: drain.signal }).catch((err: unknown) => {
-        log("执行 run 失败", { runId: msg.runId, err: String(err) });
-        return "RETRY" as const;
-      });
-      await q.ack(msg.id, msg.stream);
-      // 工单归并的代表 run 结束：结论挂到组上，组员进核对
-      if (outcome === "DONE" || outcome === "FAILED" || outcome === "CANCELLED") {
-        await tickets.onRunFinished(msg.runId).catch((err: unknown) => log("组结论回写失败", { runId: msg.runId, err: String(err) }));
-      }
-      if (outcome === "DRAINED" || outcome === "RETRY") {
+    await runConsumerLoop({
+      next: () => q.next(consumer, 2000),
+      ack: (msg) => q.ack(msg.id, msg.stream),
+      requeue: async (msg) => {
         await queue.enqueue(msg.runId, msg.traceparent, msg.stream === RUN_STREAM_HIGH ? "high" : "normal");
         await runs.markEnqueued(msg.runId);
-      }
-    }
+      },
+      markEnqueued: (runId) => runs.markEnqueued(runId),
+      execute: (msg) => executeRun(deps, msg.runId, { ...(msg.traceparent ? { traceparent: msg.traceparent } : {}), drain: drain.signal }),
+      onFinished: (runId) => tickets.onRunFinished(runId),
+      isDraining: () => draining,
+      log: (m, e) => log(m, e),
+    });
   } finally {
     conn.disconnect();
   }
