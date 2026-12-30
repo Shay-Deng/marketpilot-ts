@@ -16,3 +16,6 @@ reports/
 
 # Java 构建产物
 java/**/target/
+
+# 演示视频只发到静态页，不进源码仓库
+deploy/fallback-shots/demo.*
