@@ -1,0 +1,781 @@
+{
+ "runId": "run_7e8926eb2d1540f58357",
+ "ticketText": "用户 mp_yn90 反馈：在活动 100301 抽了两次都只拿到随机积分，别人都能抽到好东西，怀疑被针对了，请帮忙查一下。",
+ "reportedAt": "2026-12-06T06:09:23.851628639Z",
+ "createdAt": "2026-12-06T06:09:24.084Z",
+ "events": [
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 1,
+   "at": "2026-12-06T06:09:24.093Z",
+   "type": "run.started",
+   "payload": {
+    "agent": "rca",
+    "traceId": "a5474187dedf61945ca3864e9645d028"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 2,
+   "at": "2026-12-06T06:09:24.106Z",
+   "type": "step.started",
+   "payload": {
+    "step": "extract",
+    "title": "理解工单"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 3,
+   "at": "2026-12-06T06:09:24.921Z",
+   "type": "step.started",
+   "payload": {
+    "step": "gatherBaseline",
+    "title": "基础取证：并发查询 8 个阶段"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 4,
+   "at": "2026-12-06T06:09:24.925Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "userId": "mp_yn90",
+     "window": {
+      "to": "2026-12-06T06:10:23.851Z",
+      "from": "2026-12-05T06:09:23.851Z"
+     },
+     "activityId": "100301"
+    },
+    "tool": "getAccountQuota@v1",
+    "callId": "gatherBaseline:getAccountQuota",
+    "reason": "基础取证"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 5,
+   "at": "2026-12-06T06:09:24.931Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "userId": "mp_yn90",
+     "window": {
+      "to": "2026-12-06T06:10:23.851Z",
+      "from": "2026-12-05T06:09:23.851Z"
+     },
+     "activityId": "100301"
+    },
+    "tool": "getRaffleOrder@v1",
+    "callId": "gatherBaseline:getRaffleOrder",
+    "reason": "基础取证"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 6,
+   "at": "2026-12-06T06:09:24.936Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "userId": "mp_yn90",
+     "window": {
+      "to": "2026-12-06T06:10:23.851Z",
+      "from": "2026-12-05T06:09:23.851Z"
+     },
+     "activityId": "100301"
+    },
+    "tool": "getChainDecision@v1",
+    "callId": "gatherBaseline:getChainDecision",
+    "reason": "基础取证"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 7,
+   "at": "2026-12-06T06:09:24.956Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "userId": "mp_yn90",
+     "window": {
+      "to": "2026-12-06T06:10:23.851Z",
+      "from": "2026-12-05T06:09:23.851Z"
+     },
+     "activityId": "100301"
+    },
+    "tool": "getTreeDecision@v1",
+    "callId": "gatherBaseline:getTreeDecision",
+    "reason": "基础取证"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 8,
+   "at": "2026-12-06T06:09:24.966Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "userId": "mp_yn90",
+     "window": {
+      "to": "2026-12-06T06:10:23.851Z",
+      "from": "2026-12-05T06:09:23.851Z"
+     },
+     "activityId": "100301"
+    },
+    "tool": "getAwardRecord@v1",
+    "callId": "gatherBaseline:getAwardRecord",
+    "reason": "基础取证"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 9,
+   "at": "2026-12-06T06:09:24.971Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "userId": "mp_yn90",
+     "window": {
+      "to": "2026-12-06T06:10:23.851Z",
+      "from": "2026-12-05T06:09:23.851Z"
+     },
+     "activityId": "100301"
+    },
+    "tool": "getAwardHold@v1",
+    "callId": "gatherBaseline:getAwardHold",
+    "reason": "基础取证"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 10,
+   "at": "2026-12-06T06:09:24.975Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "userId": "mp_yn90",
+     "window": {
+      "to": "2026-12-06T06:10:23.851Z",
+      "from": "2026-12-05T06:09:23.851Z"
+     },
+     "activityId": "100301"
+    },
+    "tool": "getAwardTask@v1",
+    "callId": "gatherBaseline:getAwardTask",
+    "reason": "基础取证"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 11,
+   "at": "2026-12-06T06:09:24.981Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "userId": "mp_yn90",
+     "window": {
+      "to": "2026-12-06T06:10:23.851Z",
+      "from": "2026-12-05T06:09:23.851Z"
+     },
+     "activityId": "100301"
+    },
+    "tool": "getRewardLedger@v1",
+    "callId": "gatherBaseline:getRewardLedger",
+    "reason": "基础取证"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 12,
+   "at": "2026-12-06T06:09:24.988Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "activityId": "100301"
+    },
+    "tool": "getAssemblyStatus@v1",
+    "callId": "gatherBaseline:getAssemblyStatus",
+    "reason": "基础取证"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 13,
+   "at": "2026-12-06T06:09:24.993Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getAccountQuota@v1",
+    "callId": "gatherBaseline:getAccountQuota",
+    "summary": "getAccountQuota（S1 活动账户扣减）：deductions 2 条，数据截至 2026-12-06T06:09:24.940681734Z",
+    "durationMs": 35,
+    "evidenceIds": [
+     "ev_1a0281411d123a6a"
+    ]
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 14,
+   "at": "2026-12-06T06:09:25.014Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getAwardHold@v1",
+    "callId": "gatherBaseline:getAwardHold",
+    "summary": "getAwardHold（S6 中奖记录）：holds 0 条，数据截至 2026-12-06T06:09:24.998669762Z",
+    "durationMs": 37,
+    "evidenceIds": [
+     "ev_919e318496b80765"
+    ]
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 15,
+   "at": "2026-12-06T06:09:25.032Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getAssemblyStatus@v1",
+    "callId": "gatherBaseline:getAssemblyStatus",
+    "summary": "getAssemblyStatus（S5 库存）：活动 100301 已装配（策略缓存和奖品库存都在 Redis 里），数据截至 2026-12-06T06:09:25.021873335Z",
+    "durationMs": 37,
+    "evidenceIds": [
+     "ev_95e301ca9735ef81"
+    ]
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 16,
+   "at": "2026-12-06T06:09:25.035Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getChainDecision@v1",
+    "callId": "gatherBaseline:getChainDecision",
+    "summary": "getChainDecision（S3 责任链）：decisions 2 条，数据截至 2026-12-06T06:09:25.024092730Z",
+    "durationMs": 75,
+    "evidenceIds": [
+     "ev_b008a67fa5e4740b"
+    ]
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 17,
+   "at": "2026-12-06T06:09:25.054Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getRewardLedger@v1",
+    "callId": "gatherBaseline:getRewardLedger",
+    "summary": "getRewardLedger（S8 发奖结果）：entries 2 条，数据截至 2026-12-06T06:09:25.034058306Z",
+    "durationMs": 61,
+    "evidenceIds": [
+     "ev_4f2cb9bb4219a977"
+    ]
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 18,
+   "at": "2026-12-06T06:09:25.067Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getRaffleOrder@v1",
+    "callId": "gatherBaseline:getRaffleOrder",
+    "summary": "getRaffleOrder（S2 抽奖订单）：orders 2 条，数据截至 2026-12-06T06:09:25.036788554Z",
+    "durationMs": 119,
+    "evidenceIds": [
+     "ev_9856087eaf45aa83"
+    ]
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 19,
+   "at": "2026-12-06T06:09:25.072Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getTreeDecision@v1",
+    "callId": "gatherBaseline:getTreeDecision",
+    "summary": "getTreeDecision（S4 规则树）：decisions 2 条，数据截至 2026-12-06T06:09:25.030785025Z",
+    "durationMs": 89,
+    "evidenceIds": [
+     "ev_150c34a8cd7f166d"
+    ]
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 20,
+   "at": "2026-12-06T06:09:25.080Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getAwardRecord@v1",
+    "callId": "gatherBaseline:getAwardRecord",
+    "summary": "getAwardRecord（S6 中奖记录）：records 2 条，数据截至 2026-12-06T06:09:25.041518752Z",
+    "durationMs": 91,
+    "evidenceIds": [
+     "ev_542b1cb3f2fa7286"
+    ]
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 21,
+   "at": "2026-12-06T06:09:25.091Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getAwardTask@v1",
+    "callId": "gatherBaseline:getAwardTask",
+    "summary": "getAwardTask（S7 发奖任务）：tasks 2 条，数据截至 2026-12-06T06:09:25.033830669Z",
+    "durationMs": 107,
+    "evidenceIds": [
+     "ev_7803184714d752f8"
+    ]
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 22,
+   "at": "2026-12-06T06:09:25.104Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "awardIds": [
+      "105",
+      "101"
+     ],
+     "activityId": "100301"
+    },
+    "tool": "getStockSnapshot@v1",
+    "callId": "gatherBaseline:getStockSnapshot",
+    "reason": "查候选奖品库存"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 23,
+   "at": "2026-12-06T06:09:25.131Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getStockSnapshot@v1",
+    "callId": "gatherBaseline:getStockSnapshot",
+    "summary": "getStockSnapshot（S5 库存）：奖品 101 的库存快照：Redis 剩余 9995，数据库剩余 10000，全活动累计扣减流水 5 条；奖品 105 的库存快照：Redis 剩余 100，数据库剩余 100，全活动累计扣减流水 0 条，数据截至 2026-12-06T06:09:25.121397751Z",
+    "durationMs": 22,
+    "evidenceIds": [
+     "ev_399af6e8f1c4c681"
+    ]
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 24,
+   "at": "2026-12-06T06:09:25.146Z",
+   "type": "step.started",
+   "payload": {
+    "step": "locateBreak",
+    "title": "按链路不变量定位断点"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 25,
+   "at": "2026-12-06T06:09:25.156Z",
+   "type": "message.delta",
+   "payload": {
+    "text": "S4 规则树命中预期结果 QUOTA_LOCK_FALLBACK：订单 180911996340 因 QUOTA_LOCK 走兜底，候选奖品 105，发放兜底奖品 101\n"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 26,
+   "at": "2026-12-06T06:09:25.160Z",
+   "type": "step.started",
+   "payload": {
+    "step": "hypothesize",
+    "round": 0,
+    "title": "提出假设，选择下一个取证点"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 27,
+   "at": "2026-12-06T06:09:26.647Z",
+   "type": "message.delta",
+   "payload": {
+    "text": "假设：系统按业务规则正常处理，订单 180911996340 因 QUOTA_LOCK 走兜底，发放兜底奖品 101，符合预期结果 QUOTA_LOCK_FALLBACK。用户两次抽奖均成功，且中奖记录与发奖结果一致，无异常行为。\n出报告：断点算子已明确判定为预期结果 QUOTA_LOCK_FALLBACK，无需进一步取证。所有证据（ev_1935cb53bc862582）支持该结论，且时间线与数据一致。\n"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 28,
+   "at": "2026-12-06T06:09:26.649Z",
+   "type": "step.started",
+   "payload": {
+    "step": "report",
+    "title": "撰写报告"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 29,
+   "at": "2026-12-06T06:09:28.419Z",
+   "type": "step.started",
+   "payload": {
+    "step": "validate",
+    "title": "校验报告"
+   }
+  },
+  {
+   "runId": "run_7e8926eb2d1540f58357",
+   "seq": 30,
+   "at": "2026-12-06T06:09:28.435Z",
+   "type": "run.completed",
+   "payload": {
+    "stats": {
+     "steps": 6,
+     "durationMs": 4349,
+     "modelRounds": 3
+    },
+    "report": {
+     "actions": [
+      {
+       "risk": "low",
+       "type": "REPLY_CUSTOMER",
+       "description": "按解释话术回复用户",
+       "needsApproval": false
+      }
+     ],
+     "verdict": "NO_ISSUE",
+     "evidence": [
+      {
+       "level": 3,
+       "summary": "S4 规则树命中预期结果 QUOTA_LOCK_FALLBACK：订单 180911996340 因 QUOTA_LOCK 走兜底，候选奖品 105，发放兜底奖品 101",
+       "evidenceId": "ev_1935cb53bc862582"
+      }
+     ],
+     "unknowns": [],
+     "confidence": "medium",
+     "explanation": "该用户的抽奖次数尚未达到解锁门槛，按活动规则这次抽奖走了兜底奖品，兜底奖品已正常发放，属于活动规则的预期结果。",
+     "expectedCode": "QUOTA_LOCK_FALLBACK"
+    }
+   }
+  }
+ ],
+ "evidence": [
+  {
+   "evidenceId": "ev_1a0281411d123a6a",
+   "runId": "run_7e8926eb2d1540f58357",
+   "source": "getAccountQuota@v1",
+   "level": 1,
+   "stage": "S1",
+   "contentHash": "c0fc9c3945331973b188a9480aab7892183ff1a017f87e1e115e6676d2e83a21",
+   "summary": "S1 活动账户扣减原始记录：deductions 2 条",
+   "payload": {
+    "dataAsOf": "2026-12-06T06:09:24.940681734Z",
+    "dayLimit": 150,
+    "deductions": [
+     {
+      "at": "2026-12-06T06:09:23Z",
+      "orderId": "234928618797",
+      "deductId": "D-234928618797",
+      "dayRemainingAfter": 149
+     },
+     {
+      "at": "2026-12-06T06:09:23Z",
+      "orderId": "180911996340",
+      "deductId": "D-180911996340",
+      "dayRemainingAfter": 148
+     }
+    ],
+    "dayRemaining": 148,
+    "monthRemaining": 148,
+    "totalRemaining": 148
+   },
+   "createdAt": "2026-12-06T06:09:24.955Z"
+  },
+  {
+   "evidenceId": "ev_919e318496b80765",
+   "runId": "run_7e8926eb2d1540f58357",
+   "source": "getAwardHold@v1",
+   "level": 1,
+   "stage": "S6",
+   "contentHash": "ba92a332d76a88adc4d99420a01bf150b91728f8d9aae4a4b8fad870c215c1f1",
+   "summary": "S6 中奖记录原始记录：holds 0 条",
+   "payload": {
+    "holds": [],
+    "dataAsOf": "2026-12-06T06:09:24.998669762Z"
+   },
+   "createdAt": "2026-12-06T06:09:25.007Z"
+  },
+  {
+   "evidenceId": "ev_95e301ca9735ef81",
+   "runId": "run_7e8926eb2d1540f58357",
+   "source": "getAssemblyStatus@v1",
+   "level": 1,
+   "stage": "S5",
+   "contentHash": "a42a6d5adba5a5b03d3117be9070b872d2c3c7442dd386a559fbde61a01abd3a",
+   "summary": "S5 库存原始记录：活动 100301 已装配（策略缓存和奖品库存都在 Redis 里）",
+   "payload": {
+    "dataAsOf": "2026-12-06T06:09:25.021873335Z",
+    "assembled": true,
+    "activityId": "100301",
+    "assembledAt": null
+   },
+   "createdAt": "2026-12-06T06:09:25.025Z"
+  },
+  {
+   "evidenceId": "ev_b008a67fa5e4740b",
+   "runId": "run_7e8926eb2d1540f58357",
+   "source": "getChainDecision@v1",
+   "level": 1,
+   "stage": "S3",
+   "contentHash": "935ec4587442dc8adfea13d35393544bffb52b1a318174256f27b162fa7c9120",
+   "summary": "S3 责任链原始记录：decisions 2 条",
+   "payload": {
+    "dataAsOf": "2026-12-06T06:09:25.024092730Z",
+    "decisions": [
+     {
+      "at": "2026-12-06T06:09:23Z",
+      "node": "DEFAULT",
+      "awardId": null,
+      "orderId": "180911996340",
+      "takeover": false
+     },
+     {
+      "at": "2026-12-06T06:09:23Z",
+      "node": "DEFAULT",
+      "awardId": null,
+      "orderId": "234928618797",
+      "takeover": false
+     }
+    ]
+   },
+   "createdAt": "2026-12-06T06:09:25.027Z"
+  },
+  {
+   "evidenceId": "ev_4f2cb9bb4219a977",
+   "runId": "run_7e8926eb2d1540f58357",
+   "source": "getRewardLedger@v1",
+   "level": 1,
+   "stage": "S8",
+   "contentHash": "57a4f8b986311a6a4988a45189cbb23ef7f5347d89508e61879c90b5d417a8fd",
+   "summary": "S8 发奖结果原始记录：entries 2 条",
+   "payload": {
+    "entries": [
+     {
+      "at": "2026-12-06T06:09:23Z",
+      "awardId": "101",
+      "orderId": "180911996340",
+      "ledgerId": "L-180911996340"
+     },
+     {
+      "at": "2026-12-06T06:09:23Z",
+      "awardId": "101",
+      "orderId": "234928618797",
+      "ledgerId": "L-234928618797"
+     }
+    ],
+    "dataAsOf": "2026-12-06T06:09:25.034058306Z"
+   },
+   "createdAt": "2026-12-06T06:09:25.036Z"
+  },
+  {
+   "evidenceId": "ev_150c34a8cd7f166d",
+   "runId": "run_7e8926eb2d1540f58357",
+   "source": "getTreeDecision@v1",
+   "level": 1,
+   "stage": "S4",
+   "contentHash": "22b80433d0d00b094aa2b0caf8033edd588da18cd3f6c3d7883770bf388a24e2",
+   "summary": "S4 规则树原始记录：decisions 2 条",
+   "payload": {
+    "dataAsOf": "2026-12-06T06:09:25.030785025Z",
+    "decisions": [
+     {
+      "at": "2026-12-06T06:09:23.139Z",
+      "path": [
+       "tree_lock_3.rule_lock",
+       "tree_lock_3.rule_luck_award"
+      ],
+      "awardId": "101",
+      "orderId": "180911996340",
+      "outcome": "FALLBACK",
+      "stockDeducted": false,
+      "fallbackReason": "QUOTA_LOCK",
+      "candidateAwardId": "105"
+     },
+     {
+      "at": "2026-12-06T06:09:23.205Z",
+      "path": [
+       "tree_luck_award.rule_stock"
+      ],
+      "awardId": "101",
+      "orderId": "234928618797",
+      "outcome": "AWARD",
+      "stockDeducted": true,
+      "fallbackReason": null,
+      "candidateAwardId": "101"
+     }
+    ]
+   },
+   "createdAt": "2026-12-06T06:09:25.038Z"
+  },
+  {
+   "evidenceId": "ev_9856087eaf45aa83",
+   "runId": "run_7e8926eb2d1540f58357",
+   "source": "getRaffleOrder@v1",
+   "level": 1,
+   "stage": "S2",
+   "contentHash": "1bfde2cdb0b2ed2a6ef03d81a95862a5cecc7ae38734e4e11a46ed6633518025",
+   "summary": "S2 抽奖订单原始记录：orders 2 条",
+   "payload": {
+    "orders": [
+     {
+      "at": "2026-12-06T06:09:23Z",
+      "state": "USED",
+      "orderId": "180911996340",
+      "strategyId": "100006"
+     },
+     {
+      "at": "2026-12-06T06:09:23Z",
+      "state": "USED",
+      "orderId": "234928618797",
+      "strategyId": "100006"
+     }
+    ],
+    "dataAsOf": "2026-12-06T06:09:25.036788554Z"
+   },
+   "createdAt": "2026-12-06T06:09:25.043Z"
+  },
+  {
+   "evidenceId": "ev_7803184714d752f8",
+   "runId": "run_7e8926eb2d1540f58357",
+   "source": "getAwardTask@v1",
+   "level": 1,
+   "stage": "S7",
+   "contentHash": "7ad8ac342c09f8f2e23778027443923e5924f65572986dd9f375c3d954c03f7b",
+   "summary": "S7 发奖任务原始记录：tasks 2 条",
+   "payload": {
+    "tasks": [
+     {
+      "state": "COMPLETED",
+      "taskId": "89864149782",
+      "awardId": "101",
+      "orderId": "180911996340",
+      "createdAt": "2026-12-06T06:09:23Z",
+      "updatedAt": "2026-12-06T06:09:23Z",
+      "retryCount": 0
+     },
+     {
+      "state": "COMPLETED",
+      "taskId": "03640391032",
+      "awardId": "101",
+      "orderId": "234928618797",
+      "createdAt": "2026-12-06T06:09:23Z",
+      "updatedAt": "2026-12-06T06:09:23Z",
+      "retryCount": 0
+     }
+    ],
+    "dataAsOf": "2026-12-06T06:09:25.033830669Z"
+   },
+   "createdAt": "2026-12-06T06:09:25.045Z"
+  },
+  {
+   "evidenceId": "ev_542b1cb3f2fa7286",
+   "runId": "run_7e8926eb2d1540f58357",
+   "source": "getAwardRecord@v1",
+   "level": 1,
+   "stage": "S6",
+   "contentHash": "6d86ad08f2eb36aad3c73178f40552b24bb1a540ae17e15f28f33e807a10d58a",
+   "summary": "S6 中奖记录原始记录：records 2 条",
+   "payload": {
+    "records": [
+     {
+      "at": "2026-12-06T06:09:23Z",
+      "state": "COMPLETED",
+      "awardId": "101",
+      "orderId": "180911996340",
+      "isFallback": true
+     },
+     {
+      "at": "2026-12-06T06:09:23Z",
+      "state": "COMPLETED",
+      "awardId": "101",
+      "orderId": "234928618797",
+      "isFallback": false
+     }
+    ],
+    "dataAsOf": "2026-12-06T06:09:25.041518752Z"
+   },
+   "createdAt": "2026-12-06T06:09:25.05+00:00"
+  },
+  {
+   "evidenceId": "ev_399af6e8f1c4c681",
+   "runId": "run_7e8926eb2d1540f58357",
+   "source": "getStockSnapshot@v1",
+   "level": 1,
+   "stage": "S5",
+   "contentHash": "e588405bc74d9111704629045b38e2e56102bff075308b088d197d28badfa185",
+   "summary": "S5 库存原始记录：奖品 101 的库存快照：Redis 剩余 9995，数据库剩余 10000，全活动累计扣减流水 5 条；奖品 105 的库存快照：Redis 剩余 100，数据库剩余 100，全活动累计扣减流水 0 条",
+   "payload": {
+    "awards": [
+     {
+      "awardId": "101",
+      "slotLocks": [],
+      "dbRemaining": 10000,
+      "initialStock": 10000,
+      "lastDeductAt": null,
+      "deductLogCount": 5,
+      "redisRemaining": 9995
+     },
+     {
+      "awardId": "105",
+      "slotLocks": [],
+      "dbRemaining": 100,
+      "initialStock": 100,
+      "lastDeductAt": null,
+      "deductLogCount": 0,
+      "redisRemaining": 100
+     }
+    ],
+    "dataAsOf": "2026-12-06T06:09:25.121397751Z"
+   },
+   "createdAt": "2026-12-06T06:09:25.125Z"
+  },
+  {
+   "evidenceId": "ev_1935cb53bc862582",
+   "runId": "run_7e8926eb2d1540f58357",
+   "source": "operator:findFirstBreak@v1",
+   "level": 3,
+   "stage": "S4",
+   "contentHash": "41268b86efe2f6b0d4412aa3fdb4af05e705fc7f03a07f354e3cff19706754ed",
+   "summary": "S4 规则树命中预期结果 QUOTA_LOCK_FALLBACK：订单 180911996340 因 QUOTA_LOCK 走兜底，候选奖品 105，发放兜底奖品 101",
+   "payload": {
+    "at": "2026-12-06T06:09:23.139Z",
+    "code": "QUOTA_LOCK_FALLBACK",
+    "kind": "EXPECTED_OUTCOME",
+    "refs": [
+     "180911996340"
+    ],
+    "stage": "S4",
+    "detail": "订单 180911996340 因 QUOTA_LOCK 走兜底，候选奖品 105，发放兜底奖品 101",
+    "orderId": "180911996340",
+    "explanation": "该用户的抽奖次数尚未达到解锁门槛，按活动规则这次抽奖走了兜底奖品，兜底奖品已正常发放，属于活动规则的预期结果。",
+    "invariantId": "S4.fallback_has_reason"
+   },
+   "createdAt": "2026-12-06T06:09:25.15+00:00"
+  }
+ ],
+ "approvals": []
+}

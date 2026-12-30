@@ -1,0 +1,1041 @@
+{
+ "runId": "run_6161e54adff241a08a24",
+ "ticketText": "用户 mp_x8ze 反馈：十分钟前在活动 100301 抽中了「随机积分」，到现在还没到账，请帮忙查一下。",
+ "reportedAt": "2026-12-06T06:08:14.242703081Z",
+ "createdAt": "2026-12-06T06:08:15.160Z",
+ "events": [
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 1,
+   "at": "2026-12-06T06:08:15.170Z",
+   "type": "run.started",
+   "payload": {
+    "agent": "rca",
+    "traceId": "30699dcd863316b6f69b7c81becb379c"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 2,
+   "at": "2026-12-06T06:08:15.204Z",
+   "type": "step.started",
+   "payload": {
+    "step": "extract",
+    "title": "理解工单"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 3,
+   "at": "2026-12-06T06:08:15.930Z",
+   "type": "step.started",
+   "payload": {
+    "step": "gatherBaseline",
+    "title": "基础取证：并发查询 8 个阶段"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 4,
+   "at": "2026-12-06T06:08:15.937Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "userId": "mp_x8ze",
+     "window": {
+      "to": "2026-12-06T06:09:14.242Z",
+      "from": "2026-12-05T06:08:14.242Z"
+     },
+     "activityId": "100301"
+    },
+    "tool": "getAccountQuota@v1",
+    "callId": "gatherBaseline:getAccountQuota",
+    "reason": "基础取证"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 5,
+   "at": "2026-12-06T06:08:15.943Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "userId": "mp_x8ze",
+     "window": {
+      "to": "2026-12-06T06:09:14.242Z",
+      "from": "2026-12-05T06:08:14.242Z"
+     },
+     "activityId": "100301"
+    },
+    "tool": "getRaffleOrder@v1",
+    "callId": "gatherBaseline:getRaffleOrder",
+    "reason": "基础取证"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 6,
+   "at": "2026-12-06T06:08:15.963Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "userId": "mp_x8ze",
+     "window": {
+      "to": "2026-12-06T06:09:14.242Z",
+      "from": "2026-12-05T06:08:14.242Z"
+     },
+     "activityId": "100301"
+    },
+    "tool": "getChainDecision@v1",
+    "callId": "gatherBaseline:getChainDecision",
+    "reason": "基础取证"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 7,
+   "at": "2026-12-06T06:08:15.971Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "userId": "mp_x8ze",
+     "window": {
+      "to": "2026-12-06T06:09:14.242Z",
+      "from": "2026-12-05T06:08:14.242Z"
+     },
+     "activityId": "100301"
+    },
+    "tool": "getTreeDecision@v1",
+    "callId": "gatherBaseline:getTreeDecision",
+    "reason": "基础取证"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 8,
+   "at": "2026-12-06T06:08:15.993Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "userId": "mp_x8ze",
+     "window": {
+      "to": "2026-12-06T06:09:14.242Z",
+      "from": "2026-12-05T06:08:14.242Z"
+     },
+     "activityId": "100301"
+    },
+    "tool": "getAwardRecord@v1",
+    "callId": "gatherBaseline:getAwardRecord",
+    "reason": "基础取证"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 9,
+   "at": "2026-12-06T06:08:16.027Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "userId": "mp_x8ze",
+     "window": {
+      "to": "2026-12-06T06:09:14.242Z",
+      "from": "2026-12-05T06:08:14.242Z"
+     },
+     "activityId": "100301"
+    },
+    "tool": "getAwardHold@v1",
+    "callId": "gatherBaseline:getAwardHold",
+    "reason": "基础取证"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 10,
+   "at": "2026-12-06T06:08:16.059Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "userId": "mp_x8ze",
+     "window": {
+      "to": "2026-12-06T06:09:14.242Z",
+      "from": "2026-12-05T06:08:14.242Z"
+     },
+     "activityId": "100301"
+    },
+    "tool": "getAwardTask@v1",
+    "callId": "gatherBaseline:getAwardTask",
+    "reason": "基础取证"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 11,
+   "at": "2026-12-06T06:08:16.079Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "userId": "mp_x8ze",
+     "window": {
+      "to": "2026-12-06T06:09:14.242Z",
+      "from": "2026-12-05T06:08:14.242Z"
+     },
+     "activityId": "100301"
+    },
+    "tool": "getRewardLedger@v1",
+    "callId": "gatherBaseline:getRewardLedger",
+    "reason": "基础取证"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 12,
+   "at": "2026-12-06T06:08:16.085Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "activityId": "100301"
+    },
+    "tool": "getAssemblyStatus@v1",
+    "callId": "gatherBaseline:getAssemblyStatus",
+    "reason": "基础取证"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 13,
+   "at": "2026-12-06T06:08:16.094Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getAccountQuota@v1",
+    "callId": "gatherBaseline:getAccountQuota",
+    "summary": "getAccountQuota（S1 活动账户扣减）：deductions 1 条，数据截至 2026-12-06T06:08:16.042699056Z",
+    "durationMs": 118,
+    "evidenceIds": [
+     "ev_1f5721f0a2e3717d"
+    ]
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 14,
+   "at": "2026-12-06T06:08:16.109Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getAwardHold@v1",
+    "callId": "gatherBaseline:getAwardHold",
+    "summary": "getAwardHold（S6 中奖记录）：holds 0 条，数据截至 2026-12-06T06:08:16.092955864Z",
+    "durationMs": 50,
+    "evidenceIds": [
+     "ev_d05a90a854237fc7"
+    ]
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 15,
+   "at": "2026-12-06T06:08:16.159Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getAwardRecord@v1",
+    "callId": "gatherBaseline:getAwardRecord",
+    "summary": "getAwardRecord（S6 中奖记录）：records 1 条，数据截至 2026-12-06T06:08:16.123802144Z",
+    "durationMs": 115,
+    "evidenceIds": [
+     "ev_e28518897176ac1b"
+    ]
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 16,
+   "at": "2026-12-06T06:08:16.164Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getChainDecision@v1",
+    "callId": "gatherBaseline:getChainDecision",
+    "summary": "getChainDecision（S3 责任链）：decisions 1 条，数据截至 2026-12-06T06:08:16.126163897Z",
+    "durationMs": 189,
+    "evidenceIds": [
+     "ev_4074ca692aa5645b"
+    ]
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 17,
+   "at": "2026-12-06T06:08:16.171Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getAssemblyStatus@v1",
+    "callId": "gatherBaseline:getAssemblyStatus",
+    "summary": "getAssemblyStatus（S5 库存）：活动 100301 已装配（策略缓存和奖品库存都在 Redis 里），数据截至 2026-12-06T06:08:16.133886046Z",
+    "durationMs": 74,
+    "evidenceIds": [
+     "ev_c6f5edddb2d53eed"
+    ]
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 18,
+   "at": "2026-12-06T06:08:16.173Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getTreeDecision@v1",
+    "callId": "gatherBaseline:getTreeDecision",
+    "summary": "getTreeDecision（S4 规则树）：decisions 1 条，数据截至 2026-12-06T06:08:16.137142815Z",
+    "durationMs": 175,
+    "evidenceIds": [
+     "ev_f9b804910282c27f"
+    ]
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 19,
+   "at": "2026-12-06T06:08:16.183Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getAwardTask@v1",
+    "callId": "gatherBaseline:getAwardTask",
+    "summary": "getAwardTask（S7 发奖任务）：tasks 1 条，数据截至 2026-12-06T06:08:16.136045251Z",
+    "durationMs": 104,
+    "evidenceIds": [
+     "ev_fbcac56eeded4628"
+    ]
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 20,
+   "at": "2026-12-06T06:08:16.196Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getRewardLedger@v1",
+    "callId": "gatherBaseline:getRewardLedger",
+    "summary": "getRewardLedger（S8 发奖结果）：entries 0 条，数据截至 2026-12-06T06:08:16.135308162Z",
+    "durationMs": 109,
+    "evidenceIds": [
+     "ev_ea6a6ddc3e10a410"
+    ]
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 21,
+   "at": "2026-12-06T06:08:16.934Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getRaffleOrder@v1",
+    "callId": "gatherBaseline:getRaffleOrder",
+    "summary": "getRaffleOrder（S2 抽奖订单）：orders 1 条，数据截至 2026-12-06T06:08:16.923757230Z",
+    "durationMs": 970,
+    "evidenceIds": [
+     "ev_144a35dec1c4b952"
+    ]
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 22,
+   "at": "2026-12-06T06:08:16.948Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "awardIds": [
+      "101"
+     ],
+     "activityId": "100301"
+    },
+    "tool": "getStockSnapshot@v1",
+    "callId": "gatherBaseline:getStockSnapshot",
+    "reason": "查候选奖品库存"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 23,
+   "at": "2026-12-06T06:08:16.982Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getStockSnapshot@v1",
+    "callId": "gatherBaseline:getStockSnapshot",
+    "summary": "getStockSnapshot（S5 库存）：奖品 101 的库存快照：Redis 剩余 9995，数据库剩余 10000，全活动累计扣减流水 5 条，数据截至 2026-12-06T06:08:16.963140761Z",
+    "durationMs": 29,
+    "evidenceIds": [
+     "ev_c468900df07baf27"
+    ]
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 24,
+   "at": "2026-12-06T06:08:16.996Z",
+   "type": "step.started",
+   "payload": {
+    "step": "locateBreak",
+    "title": "按链路不变量定位断点"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 25,
+   "at": "2026-12-06T06:08:17.007Z",
+   "type": "message.delta",
+   "payload": {
+    "text": "S7 发奖任务断点 AWARD_TASK_STUCK：发奖任务 08824197244 创建约 10 分钟仍为 CREATE（阈值 5 分钟，重试 0 次）\n"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 26,
+   "at": "2026-12-06T06:08:17.025Z",
+   "type": "step.started",
+   "payload": {
+    "step": "hypothesize",
+    "round": 0,
+    "title": "提出假设，选择下一个取证点"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 27,
+   "at": "2026-12-06T06:08:18.153Z",
+   "type": "message.delta",
+   "payload": {
+    "text": "假设：当前断点为 S7 发奖任务卡在 CREATE 状态，需确认同一时间窗内其他用户是否也出现类似问题，以判断是单点异常还是系统性故障。\n下一步：getStageStats（需要获取 S7 阶段的聚合数据，判断是否存在批量异常，这是 L3 证据，用于支持根因分析。）\n"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 28,
+   "at": "2026-12-06T06:08:18.162Z",
+   "type": "step.started",
+   "payload": {
+    "step": "collect",
+    "round": 1,
+    "title": "取证：getStageStats"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 29,
+   "at": "2026-12-06T06:08:18.164Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "stage": "S7",
+     "window": {
+      "to": "2026-12-06T06:09:14.242Z",
+      "from": "2026-12-05T06:08:14.242Z"
+     },
+     "activityId": "100301"
+    },
+    "tool": "getStageStats@v1",
+    "callId": "collect:1",
+    "reason": "需要获取 S7 阶段的聚合数据，判断是否存在批量异常，这是 L3 证据，用于支持根因分析。"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 30,
+   "at": "2026-12-06T06:08:18.219Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getStageStats@v1",
+    "callId": "collect:1",
+    "summary": "getStageStats（关联查询）：已返回，数据截至 2026-12-06T06:08:18.205665505Z",
+    "durationMs": 51,
+    "evidenceIds": [
+     "ev_da90ced758c1e645"
+    ]
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 31,
+   "at": "2026-12-06T06:08:18.228Z",
+   "type": "step.started",
+   "payload": {
+    "step": "hypothesize",
+    "round": 1,
+    "title": "提出假设，选择下一个取证点"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 32,
+   "at": "2026-12-06T06:08:19.508Z",
+   "type": "message.delta",
+   "payload": {
+    "text": "假设：当前断点为 S7 发奖任务卡在 CREATE 状态，且同时段有 8 名用户出现类似异常（L3 STAGE_STATS S7），需确认是否有运维事件（如消费者上下线、人工改库存、配置变更等）影响发奖链路，以判断是否为系统性故障或配置问题。\n下一步：getOpsEvents（尚未获取运维事件记录，无法判断是否存在外部干预导致发奖任务阻塞，需调用 getOpsEvents 获取 L3/L4 证据以支持根因判定。）\n"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 33,
+   "at": "2026-12-06T06:08:19.511Z",
+   "type": "step.started",
+   "payload": {
+    "step": "collect",
+    "round": 2,
+    "title": "取证：getOpsEvents"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 34,
+   "at": "2026-12-06T06:08:19.515Z",
+   "type": "tool.called",
+   "payload": {
+    "args": {
+     "window": {
+      "to": "2026-12-06T06:09:14.242Z",
+      "from": "2026-12-05T06:08:14.242Z"
+     },
+     "activityId": "100301"
+    },
+    "tool": "getOpsEvents@v1",
+    "callId": "collect:2",
+    "reason": "尚未获取运维事件记录，无法判断是否存在外部干预导致发奖任务阻塞，需调用 getOpsEvents 获取 L3/L4 证据以支持根因判定。"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 35,
+   "at": "2026-12-06T06:08:19.532Z",
+   "type": "tool.result",
+   "payload": {
+    "ok": true,
+    "tool": "getOpsEvents@v1",
+    "callId": "collect:2",
+    "summary": "getOpsEvents（关联查询）：events 10 条，数据截至 2026-12-06T06:08:19.523521010Z",
+    "durationMs": 13,
+    "evidenceIds": [
+     "ev_7bda9468021e3042"
+    ]
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 36,
+   "at": "2026-12-06T06:08:19.540Z",
+   "type": "step.started",
+   "payload": {
+    "step": "hypothesize",
+    "round": 2,
+    "title": "提出假设，选择下一个取证点"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 37,
+   "at": "2026-12-06T06:08:21.538Z",
+   "type": "message.delta",
+   "payload": {
+    "text": "假设：根因为 MQ 发奖队列 send_award 在断点前被下发限流策略 max-length=0、overflow=reject-publish，导致发奖任务创建后无法投递至消费者处理，从而卡在 CREATE 状态；同时段有 8 名用户出现相同异常，且运维事件记录显示该变更发生在断点之前，属于系统性配置问题。\n出报告：已有 L4 CHANGE S7 证据 ev_7bda9468021e3042 明确记录了断点前的 MQ 变更，且 L3 STAGE_STATS S7 证据 ev_b1f605fa57b3da69 显示同时段有 8 名用户异常，满足 ROOT_CAUSE_FOUND 的判定条件。\n"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 38,
+   "at": "2026-12-06T06:08:21.542Z",
+   "type": "step.started",
+   "payload": {
+    "step": "report",
+    "title": "撰写报告"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 39,
+   "at": "2026-12-06T06:08:24.927Z",
+   "type": "step.started",
+   "payload": {
+    "step": "validate",
+    "title": "校验报告"
+   }
+  },
+  {
+   "runId": "run_6161e54adff241a08a24",
+   "seq": 40,
+   "at": "2026-12-06T06:08:24.947Z",
+   "type": "run.completed",
+   "payload": {
+    "stats": {
+     "steps": 10,
+     "durationMs": 9784,
+     "modelRounds": 5
+    },
+    "report": {
+     "actions": [
+      {
+       "risk": "low",
+       "type": "RESTORE_AWARD_CONSUMER",
+       "description": "确认发奖消费者和发奖队列恢复正常",
+       "needsApproval": false
+      },
+      {
+       "risk": "high",
+       "type": "REISSUE_AWARD",
+       "payload": {
+        "userId": "mp_x8ze",
+        "awardId": "101",
+        "orderId": "537158683424",
+        "activityId": "100301"
+       },
+       "description": "给投诉用户补发这笔奖品（经命令网关：审批票据 + 健康门禁 + 幂等）",
+       "needsApproval": true,
+       "idempotencyKey": "reissue:537158683424:101"
+      }
+     ],
+     "verdict": "ROOT_CAUSE_FOUND",
+     "evidence": [
+      {
+       "level": 2,
+       "summary": "S7 发奖任务断点 AWARD_TASK_STUCK：发奖任务 08824197244 创建约 10 分钟仍为 CREATE（阈值 5 分钟，重试 0 次）",
+       "evidenceId": "ev_48946eb1337f0511"
+      },
+      {
+       "level": 3,
+       "summary": "同时段 S7 共 40 名用户里有 8 名出现同样异常（口径：积分奖品中奖超过 5 分钟仍未到账（中奖记录仍为 create）的用户；OpenAI 类奖品底座不回写到账状态，不计入），不是个例",
+       "evidenceId": "ev_b1f605fa57b3da69"
+      },
+      {
+       "level": 4,
+       "summary": "断点前的变更 ev-c0d389c7-on：DEPLOY（rabbitmq:send_award）发生在断点之前：MQ 变更：给发奖队列 send_award 下发限流策略 max-length=0、overflow=reject-publish，新消息被拒收",
+       "evidenceId": "ev_7c00104cfa49c5e4"
+      }
+     ],
+     "unknowns": [],
+     "rootCause": {
+      "code": "AWARD_TASK_STUCK",
+      "stage": "S7",
+      "summary": "发奖任务创建后因 MQ 队列限流策略 max-length=0、overflow=reject-publish 导致无法投递，造成 8 名用户中奖记录持续处于 CREATE 状态，且任务卡在 CREATE 超过 5 分钟阈值"
+     },
+     "confidence": "high"
+    }
+   }
+  }
+ ],
+ "evidence": [
+  {
+   "evidenceId": "ev_1f5721f0a2e3717d",
+   "runId": "run_6161e54adff241a08a24",
+   "source": "getAccountQuota@v1",
+   "level": 1,
+   "stage": "S1",
+   "contentHash": "3a6e3a687ec55ffaeab85bd771a85a97a01f8a9ae4ea173348e38994d934e6da",
+   "summary": "S1 活动账户扣减原始记录：deductions 1 条",
+   "payload": {
+    "dataAsOf": "2026-12-06T06:08:16.042699056Z",
+    "dayLimit": 150,
+    "deductions": [
+     {
+      "at": "2026-12-06T05:58:11Z",
+      "orderId": "537158683424",
+      "deductId": "D-537158683424",
+      "dayRemainingAfter": 149
+     }
+    ],
+    "dayRemaining": 149,
+    "monthRemaining": 149,
+    "totalRemaining": 149
+   },
+   "createdAt": "2026-12-06T06:08:16.055Z"
+  },
+  {
+   "evidenceId": "ev_d05a90a854237fc7",
+   "runId": "run_6161e54adff241a08a24",
+   "source": "getAwardHold@v1",
+   "level": 1,
+   "stage": "S6",
+   "contentHash": "1f238e96b34e119b0503530e395f4f040cfc1286fcc75380e6ae4042ab40a8c9",
+   "summary": "S6 中奖记录原始记录：holds 0 条",
+   "payload": {
+    "holds": [],
+    "dataAsOf": "2026-12-06T06:08:16.092955864Z"
+   },
+   "createdAt": "2026-12-06T06:08:16.101Z"
+  },
+  {
+   "evidenceId": "ev_e28518897176ac1b",
+   "runId": "run_6161e54adff241a08a24",
+   "source": "getAwardRecord@v1",
+   "level": 1,
+   "stage": "S6",
+   "contentHash": "568a1a7c69e63f4dd5928dec2c6e13e82b5ebdbd3f409b912aa09cfbd8ec9b4a",
+   "summary": "S6 中奖记录原始记录：records 1 条",
+   "payload": {
+    "records": [
+     {
+      "at": "2026-12-06T05:58:11Z",
+      "state": "CREATE",
+      "awardId": "101",
+      "orderId": "537158683424",
+      "isFallback": false
+     }
+    ],
+    "dataAsOf": "2026-12-06T06:08:16.123802144Z"
+   },
+   "createdAt": "2026-12-06T06:08:16.127Z"
+  },
+  {
+   "evidenceId": "ev_4074ca692aa5645b",
+   "runId": "run_6161e54adff241a08a24",
+   "source": "getChainDecision@v1",
+   "level": 1,
+   "stage": "S3",
+   "contentHash": "52b8de1c61fe08b5776318dc5a02b7f004084a7287d7887e38891d975d3f04f8",
+   "summary": "S3 责任链原始记录：decisions 1 条",
+   "payload": {
+    "dataAsOf": "2026-12-06T06:08:16.126163897Z",
+    "decisions": [
+     {
+      "at": "2026-12-06T05:58:11Z",
+      "node": "DEFAULT",
+      "awardId": null,
+      "orderId": "537158683424",
+      "takeover": false
+     }
+    ]
+   },
+   "createdAt": "2026-12-06T06:08:16.135Z"
+  },
+  {
+   "evidenceId": "ev_f9b804910282c27f",
+   "runId": "run_6161e54adff241a08a24",
+   "source": "getTreeDecision@v1",
+   "level": 1,
+   "stage": "S4",
+   "contentHash": "5e8ef43f76559706b8f469c72cbe41d1232bf0c799057e72260a6d7c087133ba",
+   "summary": "S4 规则树原始记录：decisions 1 条",
+   "payload": {
+    "dataAsOf": "2026-12-06T06:08:16.137142815Z",
+    "decisions": [
+     {
+      "at": "2026-12-06T06:08:10.703Z",
+      "path": [
+       "tree_luck_award.rule_stock"
+      ],
+      "awardId": "101",
+      "orderId": "537158683424",
+      "outcome": "AWARD",
+      "stockDeducted": true,
+      "fallbackReason": null,
+      "candidateAwardId": "101"
+     }
+    ]
+   },
+   "createdAt": "2026-12-06T06:08:16.144Z"
+  },
+  {
+   "evidenceId": "ev_c6f5edddb2d53eed",
+   "runId": "run_6161e54adff241a08a24",
+   "source": "getAssemblyStatus@v1",
+   "level": 1,
+   "stage": "S5",
+   "contentHash": "219b6b4eef34a17ac500627688157f8be5f38f0b7a765fb916f8bd9480b35f62",
+   "summary": "S5 库存原始记录：活动 100301 已装配（策略缓存和奖品库存都在 Redis 里）",
+   "payload": {
+    "dataAsOf": "2026-12-06T06:08:16.133886046Z",
+    "assembled": true,
+    "activityId": "100301",
+    "assembledAt": null
+   },
+   "createdAt": "2026-12-06T06:08:16.152Z"
+  },
+  {
+   "evidenceId": "ev_fbcac56eeded4628",
+   "runId": "run_6161e54adff241a08a24",
+   "source": "getAwardTask@v1",
+   "level": 1,
+   "stage": "S7",
+   "contentHash": "b15ecf559697288af0013727131171b30663459b2b2e9a94328ce801e5a74298",
+   "summary": "S7 发奖任务原始记录：tasks 1 条",
+   "payload": {
+    "tasks": [
+     {
+      "state": "CREATE",
+      "taskId": "08824197244",
+      "awardId": "101",
+      "orderId": "537158683424",
+      "createdAt": "2026-12-06T05:58:10Z",
+      "updatedAt": "2026-12-06T05:58:10Z",
+      "retryCount": 0
+     }
+    ],
+    "dataAsOf": "2026-12-06T06:08:16.136045251Z"
+   },
+   "createdAt": "2026-12-06T06:08:16.155Z"
+  },
+  {
+   "evidenceId": "ev_ea6a6ddc3e10a410",
+   "runId": "run_6161e54adff241a08a24",
+   "source": "getRewardLedger@v1",
+   "level": 1,
+   "stage": "S8",
+   "contentHash": "32ff62a0c32822c4468bc793e0f44c784ca00ecdf195304fda3cfc60ca3b18f0",
+   "summary": "S8 发奖结果原始记录：entries 0 条",
+   "payload": {
+    "entries": [],
+    "dataAsOf": "2026-12-06T06:08:16.135308162Z"
+   },
+   "createdAt": "2026-12-06T06:08:16.158Z"
+  },
+  {
+   "evidenceId": "ev_144a35dec1c4b952",
+   "runId": "run_6161e54adff241a08a24",
+   "source": "getRaffleOrder@v1",
+   "level": 1,
+   "stage": "S2",
+   "contentHash": "662f7fa02167037c5c2e970367f7b62bfc3a86d88d281a6e80e2c31d4f53ea9f",
+   "summary": "S2 抽奖订单原始记录：orders 1 条",
+   "payload": {
+    "orders": [
+     {
+      "at": "2026-12-06T05:58:11Z",
+      "state": "USED",
+      "orderId": "537158683424",
+      "strategyId": "100006"
+     }
+    ],
+    "dataAsOf": "2026-12-06T06:08:16.923757230Z"
+   },
+   "createdAt": "2026-12-06T06:08:16.929Z"
+  },
+  {
+   "evidenceId": "ev_c468900df07baf27",
+   "runId": "run_6161e54adff241a08a24",
+   "source": "getStockSnapshot@v1",
+   "level": 1,
+   "stage": "S5",
+   "contentHash": "fe28cfaea47b5d9db9386009f466eb3bf191f0ab0a35955b36e11fc2bb4629c0",
+   "summary": "S5 库存原始记录：奖品 101 的库存快照：Redis 剩余 9995，数据库剩余 10000，全活动累计扣减流水 5 条",
+   "payload": {
+    "awards": [
+     {
+      "awardId": "101",
+      "slotLocks": [],
+      "dbRemaining": 10000,
+      "initialStock": 10000,
+      "lastDeductAt": null,
+      "deductLogCount": 5,
+      "redisRemaining": 9995
+     }
+    ],
+    "dataAsOf": "2026-12-06T06:08:16.963140761Z"
+   },
+   "createdAt": "2026-12-06T06:08:16.976Z"
+  },
+  {
+   "evidenceId": "ev_48946eb1337f0511",
+   "runId": "run_6161e54adff241a08a24",
+   "source": "operator:findFirstBreak@v1",
+   "level": 2,
+   "stage": "S7",
+   "contentHash": "8f8543939042f0325fbc2e0b73fc84097cdccc8dc56dbeb22a9cef6c0368582f",
+   "summary": "S7 发奖任务断点 AWARD_TASK_STUCK：发奖任务 08824197244 创建约 10 分钟仍为 CREATE（阈值 5 分钟，重试 0 次）",
+   "payload": {
+    "at": "2026-12-06T05:58:10Z",
+    "code": "AWARD_TASK_STUCK",
+    "kind": "BREAK",
+    "refs": [
+     "08824197244"
+    ],
+    "stage": "S7",
+    "detail": "发奖任务 08824197244 创建约 10 分钟仍为 CREATE（阈值 5 分钟，重试 0 次）",
+    "orderId": "537158683424",
+    "invariantId": "S7.task_completes_within_T",
+    "otherFindings": []
+   },
+   "createdAt": "2026-12-06T06:08:17.003Z"
+  },
+  {
+   "evidenceId": "ev_da90ced758c1e645",
+   "runId": "run_6161e54adff241a08a24",
+   "source": "getStageStats@v1",
+   "level": 1,
+   "stage": null,
+   "contentHash": "5c264acf8e8b4a1d38a794c6fe125ed07c2c974491974482657707b9210faad3",
+   "summary": "关联查询原始记录：见详情",
+   "payload": {
+    "stage": "S7",
+    "dataAsOf": "2026-12-06T06:08:18.205665505Z",
+    "totalUsers": 40,
+    "anomalousUsers": 8,
+    "anomalyDefinition": "积分奖品中奖超过 5 分钟仍未到账（中奖记录仍为 create）的用户；OpenAI 类奖品底座不回写到账状态，不计入"
+   },
+   "createdAt": "2026-12-06T06:08:18.214Z"
+  },
+  {
+   "evidenceId": "ev_b1f605fa57b3da69",
+   "runId": "run_6161e54adff241a08a24",
+   "source": "operator:isCorrelatedStageAnomaly@v1",
+   "level": 3,
+   "stage": "S7",
+   "contentHash": "e3032be681738b46d70135951d535fdb70bcc482f182219b3eadd5f7c0306a5d",
+   "summary": "同时段 S7 共 40 名用户里有 8 名出现同样异常（口径：积分奖品中奖超过 5 分钟仍未到账（中奖记录仍为 create）的用户；OpenAI 类奖品底座不回写到账状态，不计入），不是个例",
+   "payload": {
+    "kind": "STAGE_STATS",
+    "stage": "S7",
+    "dataAsOf": "2026-12-06T06:08:18.205665505Z",
+    "breakCode": "AWARD_TASK_STUCK",
+    "totalUsers": 40,
+    "anomalousUsers": 8,
+    "anomalyDefinition": "积分奖品中奖超过 5 分钟仍未到账（中奖记录仍为 create）的用户；OpenAI 类奖品底座不回写到账状态，不计入"
+   },
+   "createdAt": "2026-12-06T06:08:18.222Z"
+  },
+  {
+   "evidenceId": "ev_7bda9468021e3042",
+   "runId": "run_6161e54adff241a08a24",
+   "source": "getOpsEvents@v1",
+   "level": 1,
+   "stage": null,
+   "contentHash": "32279a348fcf12dc93b5ad6c3b6aab1754cb46f26ab622fcc8630ee71d060d5a",
+   "summary": "关联查询原始记录：events 10 条",
+   "payload": {
+    "events": [
+     {
+      "at": "2026-12-05T19:28:51.387Z",
+      "type": "DEPLOY",
+      "detail": "MQ 变更：给发奖队列 send_award 下发限流策略 max-length=0、overflow=reject-publish，新消息被拒收",
+      "target": "rabbitmq:send_award",
+      "eventId": "ev-f6f0f2f8-on"
+     },
+     {
+      "at": "2026-12-05T19:32:03.420Z",
+      "type": "DEPLOY",
+      "detail": "MQ 变更：给发奖队列 send_award 下发限流策略 max-length=0、overflow=reject-publish，新消息被拒收",
+      "target": "rabbitmq:send_award",
+      "eventId": "ev-459cb07a-on"
+     },
+     {
+      "at": "2026-12-05T19:37:51.387Z",
+      "type": "DEPLOY",
+      "detail": "MQ 变更回滚：撤销发奖队列的限流策略",
+      "target": "rabbitmq:send_award",
+      "eventId": "ev-f6f0f2f8-off"
+     },
+     {
+      "at": "2026-12-05T19:41:03.420Z",
+      "type": "DEPLOY",
+      "detail": "MQ 变更回滚：撤销发奖队列的限流策略",
+      "target": "rabbitmq:send_award",
+      "eventId": "ev-459cb07a-off"
+     },
+     {
+      "at": "2026-12-05T19:41:09.174Z",
+      "type": "REDIS_STOCK_MANUAL_EDIT",
+      "detail": "手工把奖品 101（随机积分）的 Redis 库存从 9976 改成 0，数据库剩余 9982",
+      "target": "redis:strategy_award_count_key_100006_101",
+      "eventId": "ev-8851288e"
+     },
+     {
+      "at": "2026-12-05T19:41:22.247Z",
+      "type": "REDIS_STOCK_MANUAL_EDIT",
+      "detail": "恢复：把 strategy_award_count_key_100006_101 改回 9976",
+      "target": "redis:strategy_award_count_key_100006_101",
+      "eventId": "ev-a5f2b0ff"
+     },
+     {
+      "at": "2026-12-05T19:41:22.574Z",
+      "type": "CONFIG_CHANGE",
+      "detail": "发布规则树配置：规则树 tree_luck_award 新增连线 rule_stock -[TAKE_OVER]-> rule_luck_award",
+      "target": "rule_tree:tree_luck_award",
+      "eventId": "ev-9e0c544f"
+     },
+     {
+      "at": "2026-12-05T19:41:35.360Z",
+      "type": "CONFIG_CHANGE",
+      "detail": "发布规则树配置：恢复：删除规则树 tree_luck_award 的连线 rule_stock -[TAKE_OVER]-> rule_luck_award",
+      "target": "rule_tree:tree_luck_award",
+      "eventId": "ev-1df9c86e"
+     },
+     {
+      "at": "2026-12-06T05:56:09.105Z",
+      "type": "DEPLOY",
+      "detail": "MQ 变更：给发奖队列 send_award 下发限流策略 max-length=0、overflow=reject-publish，新消息被拒收",
+      "target": "rabbitmq:send_award",
+      "eventId": "ev-c0d389c7-on"
+     },
+     {
+      "at": "2026-12-06T06:05:09.105Z",
+      "type": "DEPLOY",
+      "detail": "MQ 变更回滚：撤销发奖队列的限流策略",
+      "target": "rabbitmq:send_award",
+      "eventId": "ev-c0d389c7-off"
+     }
+    ],
+    "dataAsOf": "2026-12-06T06:08:19.523521010Z"
+   },
+   "createdAt": "2026-12-06T06:08:19.526Z"
+  },
+  {
+   "evidenceId": "ev_7c00104cfa49c5e4",
+   "runId": "run_6161e54adff241a08a24",
+   "source": "operator:correlateChanges@v1",
+   "level": 4,
+   "stage": "S7",
+   "contentHash": "bf813317261c6cea1ede6496877f9cf5c806439e92af3e885ec4b8413a5e1832",
+   "summary": "断点前的变更 ev-c0d389c7-on：DEPLOY（rabbitmq:send_award）发生在断点之前：MQ 变更：给发奖队列 send_award 下发限流策略 max-length=0、overflow=reject-publish，新消息被拒收",
+   "payload": {
+    "at": "2026-12-06T05:56:09.105Z",
+    "ref": "ev-c0d389c7-on",
+    "kind": "CHANGE",
+    "reason": "DEPLOY（rabbitmq:send_award）发生在断点之前：MQ 变更：给发奖队列 send_award 下发限流策略 max-length=0、overflow=reject-publish，新消息被拒收",
+    "breakAt": "2026-12-06T05:58:10Z",
+    "breakCode": "AWARD_TASK_STUCK",
+    "changeKind": "ops_event"
+   },
+   "createdAt": "2026-12-06T06:08:19.535Z"
+  }
+ ],
+ "approvals": [
+  {
+   "actionIndex": 1,
+   "actionType": "REISSUE_AWARD",
+   "idempotencyKey": "reissue:537158683424:101",
+   "decision": "DRY_RUN",
+   "approver": "-",
+   "ticketId": null,
+   "status": "ACCEPTED",
+   "message": "试执行通过：将补发「随机积分」；最近 5 分钟样本不足（0 条），只检查了消费者在线",
+   "at": "2026-12-06T06:08:26.057Z"
+  },
+  {
+   "actionIndex": 1,
+   "actionType": "REISSUE_AWARD",
+   "idempotencyKey": "reissue:537158683424:101",
+   "decision": "APPROVED",
+   "approver": "验收脚本",
+   "ticketId": "tk-ea7261fb-9c68-4f41-b10f-e92b2679fae3",
+   "status": "DONE",
+   "message": "补发完成，回读核对：中奖记录已变为 completed（已到账）",
+   "at": "2026-12-06T06:08:26.852Z"
+  },
+  {
+   "actionIndex": 1,
+   "actionType": "REISSUE_AWARD",
+   "idempotencyKey": "reissue:537158683424:101",
+   "decision": "APPROVED",
+   "approver": "验收脚本",
+   "ticketId": "tk-a4e5060b-1553-4c51-8dc2-d82eaf637ea1",
+   "status": "ALREADY_DONE",
+   "message": "重复提交，返回第一次的结果",
+   "at": "2026-12-06T06:08:27.133Z"
+  }
+ ]
+}

@@ -1,0 +1,36 @@
+/* 回放页：没有侧栏，单列居中；其余样式沿用排查台 */
+main.replay {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 24px;
+  display: grid;
+  gap: 16px;
+}
+/* 网格子项默认不缩到内容以下，长的 JSON / 编号会把手机页面撑宽 */
+main.replay > * {
+  min-width: 0;
+  margin: 0;
+}
+.replay-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.replay-banner {
+  padding: 12px 16px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+.replay .scenarios {
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+.replay-top .brand {
+  border: 0;
+  padding: 0;
+}
+/* 排查台里选场景那块是吸顶的侧栏；这里是单列，吸顶会和下面的排查过程叠在一起 */
+.replay .setup {
+  position: static;
+}

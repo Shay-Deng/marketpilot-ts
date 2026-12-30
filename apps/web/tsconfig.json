@@ -8,5 +8,5 @@
     "moduleResolution": "Bundler",
     "allowImportingTsExtensions": false
   },
-  "include": ["src", "test", "vite.config.ts"]
+  "include": ["src", "test", "vite.config.ts", "vite.replay.config.ts"]
 }

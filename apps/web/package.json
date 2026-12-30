@@ -9,6 +9,7 @@
     "test": "vitest run",
     "dev": "vite",
     "build": "vite build",
+    "build:replay": "vite build -c vite.replay.config.ts",
     "preview": "vite preview"
   },
   "dependencies": {
