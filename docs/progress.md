@@ -2386,3 +2386,47 @@ cd java/agent-adapter && mvn -o test
 预期：`Tests run: 41, Failures: 0, Errors: 0`，其中 `DegradeServiceTest` 10 条。
 
 本机生产编排上：`scripts/apply-agent-schema.sh`，再 `docker compose --env-file .env.prod-local -f docker-compose.prod.yml -f docker-compose.base.yml up -d --build --no-deps agent-adapter gateway web`。用员工码进排查台 → 运营统计 → 一键降级，写原因，确认。预期：整页红框和倒计时横幅；底座抽奖页抽奖提示"活动已降级"；5 分钟后红框自己消失，抽奖恢复。
+
+## DCC 从 Zookeeper 迁到 Nacos（2026-12-15，只在本机改和验收，线上没动、没提交）
+
+### 为什么
+- 原来 Nacos 只给 Dubbo 当注册中心，而底座的 Dubbo 服务没有调用方，Nacos 基本空转；Zookeeper 只存两个 DCC 开关（degradeSwitch、rateLimiterSwitch）。
+- 只读盘点过线上 ZK：除了这两个节点只有 ZK 自带的 `/zookeeper`；Dubbo 的注册、配置、元数据都在 Nacos，canal 的 `canal.zkServers` 为空，底座 jar 里的 Spring Cloud Zookeeper 是 `enabled: false`。
+- 用户决定：让 Nacos 一身两职（注册中心 + 配置中心），撤掉 Zookeeper。
+
+### 做了什么（design.md §部署、§补偿动作「活动降级 ↔ 恢复」）
+- **插件 jar `java/base-env/dcc-nacos-plugin`**，底座代码一行不改：
+  - 底座自带开关 `zookeeper.sdk.config.enable`，设成 false（也是底座 prod 配置的默认值），ZK 客户端和底座的 `DCCValueBeanFactory` 都不创建。
+  - 插件经 `META-INF/spring.factories` 自动装配一个 BeanPostProcessor，行为对齐底座原版：扫 `@DCCValue("开关名:默认值")` 字段，Nacos 里有值就用，没有就写默认值；每个开关订阅一次，变更时改所有用到它的字段（AOP 代理改目标对象）。
+  - 存储：group `BIG_MARKET_DCC`，一个开关一个 dataId，内容就是 open / close。
+  - 注解按类名识别，编译不依赖底座 jar；Spring、nacos-client 2.1.0、slf4j 都用底座 jar 自带的（provided），插件产物只有几个类。
+  - 和 ZK 版同时打开、或没给 Nacos 地址时拒绝启动。
+- **底座启动方式**（`run-base.sh`、`base-app/Dockerfile`）：`java -jar` 换成 `-Dloader.path=插件 -cp 底座jar org.springframework.boot.loader.PropertiesLauncher`，主类仍从底座 jar 的 MANIFEST 读；镜像多一个 Maven 阶段构建插件。
+- **一键降级**（agent-adapter `BaseDccSwitch`）：写开关改为直接调 Nacos OpenAPI `POST /nacos/v1/cs/configs`（底座自己的 DCC 接口只会写 ZK，不再用）；回读仍是探测抽奖。新增配置 `agent.degrade.nacos-url / nacos-group`，编排给 agent-adapter 加 `BASE_NACOS_URL`、依赖 nacos。
+- **编排**：删 zookeeper、zk-init 两个服务和 `java/base-env/zk-init/`。原来要 zk-init，是因为底座第一次建节点时没写数据、Curator 把客户端 IP 当值写进去；插件写默认值时带值，这个问题不存在了。
+- **文档**：README、两张架构图（服务治理层 ZK 框换成「Nacos · 注册与配置中心」，技术栈去掉 Zookeeper · Curator，容器数 20 → 19）、`.env.example` 注释。
+
+### 和设计的偏离
+- CLAUDE.md 硬约束 1 说底座侧只在 agent-adapter 模块里新增类。插件是加载进底座进程的新类，放在 `java/base-env/dcc-nacos-plugin` 而不是 agent-adapter 模块里，因为它运行在底座 JVM、依赖底座自带的 Spring Boot 2.x，和 agent-adapter（Spring Boot 3、独立进程）不能合在一起。底座已有代码、表结构、配置项都没改，只是像之前一样用 -D 覆盖了一个配置值。
+
+### 测试
+- 插件 `mvn test` 11 条：没值写默认值、有值不覆盖、推送改字段、AOP 代理、两个 Bean 共用开关只订阅一次、没默认值不写、注解写错拒绝启动、没注解原样返回；自动装配 3 条（不打开不生效、和 ZK 版同开拒绝、缺地址拒绝）。
+- agent-adapter `mvn test` 45 条全过，其中新增 `BaseDccSwitchTest` 4 条（发布参数、恢复写 close、Nacos 返回 false 报错、非 200 报错）。
+
+### 本机验收（本机生产编排 .env.prod-local，2026-12-15）
+- 重建 base-app、agent-adapter，`up -d --remove-orphans` 撤掉 zookeeper、zk-init 容器。
+- 底座启动日志：两个开关在 Nacos 不存在，写入默认值 close；没有 Curator / Zookeeper 日志；Dubbo 4 个接口照常注册到 Nacos。
+- 直接改 Nacos：degradeSwitch=open 后第 1 次探测（63 ms 内）就返回 `0004 活动已降级`；开关为 open 时重启底座，读回 open，没被默认值覆盖；改回 close 后约 0.2 秒恢复。
+- 全链路：网关 `/ops/degrade` → 命令网关 → Nacos → 底座，返回 DONE「已降级」；`/ops/degrade/restore` 返回 DONE「已恢复」，Nacos 里 degradeSwitch=close。
+
+### 没做的 / 待决定
+- **线上没部署**。上线时要：服务器构建新的 base-app、agent-adapter，`up -d --remove-orphans` 撤掉 ZK；线上 ZK 里两个开关现在都是 close，和插件写的默认值一致，不用迁数据。按冻结约定，线上只做只读验收（看底座日志和 Nacos 里的值），不拨开关。
+- **Nacos 鉴权没开**（只配了密钥，没设 `NACOS_AUTH_ENABLE=true`），现在靠 8848 / 9848 不对外映射挡着。开关搬到 Nacos 后，能改降级开关的地方就是 Nacos，建议接着开鉴权：插件和 agent-adapter 已留好 username / password 的位置（agent-adapter 还要补带 accessToken），底座 Dubbo 注册地址也要带账号。
+- 没在多实例底座上验证（本机和线上都只有一个 base-app）。
+
+### 怎么验收
+```bash
+cd java/base-env/dcc-nacos-plugin && mvn -q test && cd ../../agent-adapter && mvn -q test
+```
+预期：插件 11 条、agent-adapter 45 条全过。
+本机生产编排上 `docker compose --env-file .env.prod-local -f docker-compose.prod.yml -f docker-compose.base.yml up -d --build --remove-orphans base-app agent-adapter`，底座日志里有 `DCC(Nacos) 开关 degradeSwitch = close`，`docker ps` 里没有 zookeeper。

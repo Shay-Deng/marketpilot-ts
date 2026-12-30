@@ -127,34 +127,11 @@ services:
       mysql:
         condition: service_healthy
 
-  # 底座的 DCC 动态配置中心：降级开关、限流开关存在 /big-market-dcc/config 下；
-  # 底座启动时节点不存在就按注解默认值（都是 close）创建，运行中改节点值，底座监听到后直接改字段，不用重启
-  zookeeper:
-    image: zookeeper:3.9.0
-    environment:
-      ZOO_MY_ID: 1
-      JVMFLAGS: -Xms64m -Xmx128m
-    ports:
-      - "127.0.0.1:2181:2181"
-    healthcheck:
-      test: ["CMD", "zkServer.sh", "status"]
-      interval: 10s
-      timeout: 5s
-      retries: 20
-
-  # 一次性任务：底座启动前把 DCC 开关节点预置成 close（原因见脚本注释：底座首次建节点会把客户端 IP 写成开关值）
-  zk-init:
-    image: zookeeper:3.9.0
-    entrypoint: ["bash", "/init.sh"]
-    environment:
-      ZK_ADDR: zookeeper:2181
-    volumes:
-      - ./zk-init/init.sh:/init.sh:ro
-    depends_on:
-      zookeeper:
-        condition: service_healthy
-
-  # 底座 Dubbo 服务的注册中心（底座对外暴露返利、抽奖等 RPC 接口）。单机模式，配置存在 MySQL 的 nacos_config 库
+  # Nacos 一身两职，单机模式，数据存在 MySQL 的 nacos_config 库：
+  #   注册中心：底座的 Dubbo 服务（返利、抽奖等 RPC 接口）注册到这里
+  #   配置中心：底座的 DCC 动态开关（降级 degradeSwitch、限流 rateLimiterSwitch），group BIG_MARKET_DCC，一个开关一个 dataId；
+  #            底座进程里的插件（dcc-nacos-plugin）启动时读取、没有就写默认值 close，运行中改值由 Nacos 推送，底座直接改字段，不用重启
+  #   底座原版的 DCC 存在 Zookeeper，迁到 Nacos 后 Zookeeper 和预置开关的 zk-init 都撤掉了（docs/progress.md「DCC 从 Zookeeper 迁到 Nacos」）
   nacos:
     image: nacos/nacos-server:v2.2.3-slim
     environment:

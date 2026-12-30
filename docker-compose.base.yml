@@ -91,17 +91,6 @@ services:
     extends: { file: java/base-env/docker-compose.yml, service: base-ops-init }
     <<: *base-net
 
-  zookeeper:
-    extends: { file: java/base-env/docker-compose.yml, service: zookeeper }
-    ports: !reset []
-    restart: unless-stopped
-    mem_limit: 256m
-    <<: *base-net
-
-  zk-init:
-    extends: { file: java/base-env/docker-compose.yml, service: zk-init }
-    <<: *base-net
-
   nacos:
     extends: { file: java/base-env/docker-compose.yml, service: nacos }
     ports: !reset []
@@ -139,8 +128,7 @@ services:
       BASE_RABBITMQ_PASSWORD: ${BASE_RABBITMQ_PASSWORD:-admin}
       BASE_ES_ADDR: elasticsearch:9200
       BASE_STUB_URL: http://openai-account-stub:8091
-      # 底座原版的分布式组件：Zookeeper（DCC 动态开关）、Nacos（Dubbo 注册中心）、xxl-job（补偿任务调度）
-      BASE_ZK_ADDR: zookeeper:2181
+      # 底座的分布式组件：Nacos（Dubbo 注册中心 + DCC 动态开关的配置中心）、xxl-job（补偿任务调度）
       BASE_NACOS_ADDR: nacos:8848
       BASE_XXL_URL: http://xxl-job-admin:9090/xxl-job-admin
       # 执行器注册地址写死成服务名：底座应用在两个网络上，自动取 IP 可能取到调度中心够不着的那个
@@ -165,8 +153,6 @@ services:
         condition: service_healthy
       elasticsearch:
         condition: service_healthy
-      zk-init:
-        condition: service_completed_successfully
       nacos:
         condition: service_healthy
       xxl-job-admin:
@@ -200,6 +186,8 @@ services:
       BASE_RABBITMQ_MGMT_URL: http://rabbitmq:15672
       BASE_RABBITMQ_MGMT_AUTH: admin:${BASE_RABBITMQ_PASSWORD:-admin}
       BASE_API_URL: http://base-app:8098
+      # 一键降级直接改 Nacos 里的 DCC 降级开关（底座的开关存在 Nacos 配置中心）
+      BASE_NACOS_URL: http://nacos:8848
       # Copilot 写配置用的受限账号（plan-phase2.md D1）；线上要换掉默认口令，并用 ALTER USER 同步到 MySQL
       BASE_MYSQL_CONFIG_PASSWORD: ${BASE_MYSQL_CONFIG_PASSWORD:-agent_cfg_dev_only}
     volumes:
@@ -208,6 +196,8 @@ services:
       mysql:
         condition: service_healthy
       base-redis:
+        condition: service_healthy
+      nacos:
         condition: service_healthy
       base-app:
         condition: service_started

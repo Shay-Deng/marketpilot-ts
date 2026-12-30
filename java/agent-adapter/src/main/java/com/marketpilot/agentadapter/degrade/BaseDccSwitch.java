@@ -3,20 +3,23 @@ package com.marketpilot.agentadapter.degrade;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HexFormat;
 import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.stereotype.Component;
 
 // 底座自带的降级开关（不改底座任何代码）：
-//   写：底座的 DCC 接口 /api/v1/raffle/dcc/update_config?key=degradeSwitch&value=open|close，底座把值写进 Zookeeper，
-//       各实例监听到后更新抽奖接口里的 degradeSwitch 字段
+//   写：开关存在 Nacos 配置中心（dataId=degradeSwitch，group 见配置），直接调 Nacos 的 OpenAPI 改值；
+//       底座进程里的 DCC 插件（java/base-env/dcc-nacos-plugin）收到 Nacos 推送后更新抽奖接口里的 degradeSwitch 字段。
+//       底座自己的 DCC 接口 /api/v1/raffle/dcc/update_config 只会写 Zookeeper，Zookeeper 已撤掉，不再用它
 //   回读：用一个没有账户的探测用户调一次抽奖。抽奖入口第一步就检查降级开关，降级时直接返回 0004「活动已降级」；
 //       不降级时会在额度检查那一步被拦下（账户不存在），两种情况都不写任何数据
-// 这两个底座接口都只在内网：公网的白名单（deploy/showcase.caddy）不放行 dcc 接口
+// Nacos 和底座接口都只在内网：Nacos 没有对外端口，公网的白名单（deploy/showcase.caddy）也不放行 dcc 接口
 @Component
 public class BaseDccSwitch implements DegradeSwitch {
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -31,16 +34,34 @@ public class BaseDccSwitch implements DegradeSwitch {
 
     @Override
     public void set(boolean open) {
-        JsonNode r = call("GET", "/api/v1/raffle/dcc/update_config?key=degradeSwitch&value=" + (open ? "open" : "close"), null);
-        if (!"0000".equals(r.path("code").asText())) {
-            // 底座的 DCC 没连上 Zookeeper 时返回 0001
-            throw new IllegalStateException("底座拒绝修改降级开关：" + r.path("code").asText() + " " + r.path("info").asText() + "（检查底座是否连上 Zookeeper）");
+        // Nacos 发布配置：POST /nacos/v1/cs/configs，表单参数；成功时响应体是 true
+        String form = "dataId=degradeSwitch&group=" + enc(props.nacosGroup()) + "&content=" + (open ? "open" : "close") + "&type=text";
+        HttpRequest req = HttpRequest.newBuilder(URI.create(props.nacosUrl() + "/nacos/v1/cs/configs"))
+                .timeout(Duration.ofSeconds(5))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString(form))
+                .build();
+        HttpResponse<String> r;
+        try {
+            r = http.send(req, HttpResponse.BodyHandlers.ofString());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("修改降级开关被中断", e);
+        } catch (Exception e) {
+            throw new IllegalStateException("连不上 Nacos，修改降级开关失败：" + e.getMessage(), e);
         }
+        if (r.statusCode() != 200 || !"true".equals(r.body().trim())) {
+            throw new IllegalStateException("Nacos 拒绝修改降级开关：HTTP " + r.statusCode() + " " + r.body());
+        }
+    }
+
+    private static String enc(String s) {
+        return URLEncoder.encode(s, StandardCharsets.UTF_8);
     }
 
     @Override
     public boolean awaitDegraded(boolean expected) {
-        // 底座靠 Zookeeper 监听更新开关，一般几毫秒；最多等 3 秒
+        // Nacos 2.x 用长连接把变更推给底座，一般一秒内生效；最多等 3 秒
         for (int i = 0; i < 15; i++) {
             try {
                 if (probeDegraded() == expected) return true;

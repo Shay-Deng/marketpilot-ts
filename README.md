@@ -19,7 +19,7 @@
 
 ### 系统架构
 
-蓝色是抽奖平台底座，橙色是 MarketPilot Agent 层。Zookeeper（DCC 动态开关）、Nacos（Dubbo 注册中心）、xxl-job（补偿任务调度）都在运行。
+蓝色是抽奖平台底座，橙色是 MarketPilot Agent 层。Nacos（Dubbo 注册中心 + DCC 动态开关的配置中心）、xxl-job（补偿任务调度）都在运行。
 
 [![系统架构](docs/diagrams/system-architecture.png)](docs/diagrams/system-architecture.png)
 
@@ -86,8 +86,7 @@ flowchart LR
       mq["RabbitMQ"]
       es[("Elasticsearch")]
       canal["canal"]
-      zk["Zookeeper<br/>DCC 动态开关"]
-      nacos["Nacos<br/>Dubbo 注册中心"]
+      nacos["Nacos<br/>Dubbo 注册中心<br/>DCC 动态开关"]
       xxl["xxl-job-admin<br/>任务调度"]
     end
   end
@@ -113,8 +112,7 @@ flowchart LR
   ad -->|"armory 装配"| app
   app -.->|"日志（只读跟踪）"| ad
   app --> my & br & mq
-  app -->|"监听开关"| zk
-  app -->|"注册 Dubbo 服务"| nacos
+  app -->|"注册 Dubbo 服务 · 监听开关"| nacos
   xxl -->|"每 5 秒触发补偿任务"| app
   my -->|"binlog"| canal --> es
   llm <-->|"对话 / 向量 / 精排"| wk
@@ -123,7 +121,7 @@ flowchart LR
 
 [看大图（PNG）](docs/diagrams/deploy.png)
 
-- 线上是一台 2 核 8G 的云服务器，Docker Compose 编排 20 个常驻容器（另有 3 个一次性初始化任务：建 ES 索引、补建 xxl-job / Nacos 的库、预置 DCC 开关）。图里省略了监控：Prometheus 抓 base-app 的 `/actuator/prometheus`，Grafana 经 `grafana.` 子站只给员工看。另外省略了 OpenAI 类奖品用的外部发放接口桩。
+- 线上是一台 2 核 8G 的云服务器，Docker Compose 编排 19 个常驻容器（另有 2 个一次性初始化任务：建 ES 索引、补建 xxl-job / Nacos 的库）。图里省略了监控：Prometheus 抓 base-app 的 `/actuator/prometheus`，Grafana 经 `grafana.` 子站只给员工看。另外省略了 OpenAI 类奖品用的外部发放接口桩。
 - 浏览器只连 Caddy。抽奖页要先在主站登录（共享 cookie，Caddy 用 `forward_auth` 校验）；抽奖、兑换接口直接转给 base-app，反馈转给 gateway。底座中间件不映射任何端口。
 - worker 调模型做对话、向量和精排；gateway 只在知识检索时调向量和精排。
 - agent-adapter 查底座的 MySQL（配置库 + 2 个分库，按用户路由到 4 张分表）、Redis、ES，并只读跟踪底座日志，还原每次抽奖走过的责任链和规则树。它自己的幂等表、票据表放在同一个 MySQL 实例里新建的 `agent_adapter` 库。ES 的数据由 canal 从 MySQL binlog 同步过去。
